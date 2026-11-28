@@ -1,4 +1,4 @@
-# GEX MONITOR v16.3 - GitHub Actions + Telegram (Niveles ordenados descendente)
+# GEX MONITOR v16.4 - GitHub Actions + Telegram (con Máx/Mín día)
 import re, sys, time
 from datetime import datetime, date, timedelta
 from statistics import NormalDist
@@ -156,6 +156,11 @@ def calcular_gex(ticker, target_dte=TARGET_DTE, payload=None, ahora=None):
     if spot is None or spot <= 0 or not options:
         log(f"Datos de Cboe inválidos para {ticker}."); return None
 
+    maximo, minimo = _num(payload["data"].get("high")), _num(payload["data"].get("low"))
+    if maximo is not None and maximo <= 0: maximo = None
+    if minimo is not None and minimo <= 0: minimo = None
+    if maximo is not None and minimo is not None and minimo > maximo: maximo = minimo = None
+
     ahora = ahora if ahora is not None else pd.Timestamp.now(tz=NYSE_TZ)
     hoy = ahora.date()
     _, abre, _ = horario_hoy(ahora)
@@ -266,14 +271,15 @@ def calcular_gex(ticker, target_dte=TARGET_DTE, payload=None, ahora=None):
     net_flip = float(gc[int(np.argmin(np.abs(ks - flip)))] - gp[int(np.argmin(np.abs(ks - flip)))]) if flip is not None else None
     retraso = (pd.Timestamp(ahora).tz_convert(NYSE_TZ) - ts_dato).total_seconds() / 60 if ts_dato is not None else None
     fresco = retraso is not None and retraso <= DATO_MAX_RETRASO_MIN and (abre is None or ts_dato >= abre)
-    return {"ticker": ticker, "dte": rango_dte, "spot": spot, "s_ref": s_ref, "desalineo": desalineo,
-            "call_wall": cw, "put_wall": pw, "net_cw": net_cw, "net_pw": net_pw,
-            "flip": flip, "net_flip": net_flip, "net_gex": net_gex, "ts_dato": ts_dato, "retraso": retraso, "fresco": fresco}
+    return {"ticker": ticker, "dte": rango_dte, "spot": spot, "maximo": maximo, "minimo": minimo,
+            "s_ref": s_ref, "desalineo": desalineo, "call_wall": cw, "put_wall": pw,
+            "net_cw": net_cw, "net_pw": net_pw, "flip": flip, "net_flip": net_flip,
+            "net_gex": net_gex, "ts_dato": ts_dato, "retraso": retraso, "fresco": fresco}
 
 def formatear_mensaje(resultados, ahora_ny, sin_datos=None):
     sin_datos = sin_datos or []
     if not resultados and not sin_datos: return None
-    lineas, hay_disputa = ["<b>GEX Monitor v16.3</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""], False
+    lineas, hay_disputa = ["<b>GEX Monitor v16.4</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""], False
     for r in resultados:
         cw = f"${r['call_wall']:.2f}" if r["call_wall"] is not None else "N/A"
         pw = f"${r['put_wall']:.2f}" if r["put_wall"] is not None else "N/A"
@@ -295,7 +301,8 @@ def formatear_mensaje(resultados, ahora_ny, sin_datos=None):
         ]
         niveles.sort(key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
 
-        bloque = f"<b>Ticker: {r['ticker']}</b>\nDTE: {r['dte']}\n\n" + "\n".join(x[2] for x in niveles) + f"\nNet GEX:\n{_fm(r['net_gex'])}\n{gamma_txt}\n"
+        mm_txt = f"Máx/Mín día: ${r['maximo']:.2f} - ${r['minimo']:.2f}\n" if (r.get("maximo") is not None and r.get("minimo") is not None) else ""
+        bloque = f"<b>Ticker: {r['ticker']}</b>\nDTE: {r['dte']}\n{mm_txt}\n" + "\n".join(x[2] for x in niveles) + f"\nNet GEX:\n{_fm(r['net_gex'])}\n{gamma_txt}\n"
         if not r["fresco"]:
             bloque += f"⚠️ Dato no actualizado (retraso {_txt_ret(r['retraso']) if r['retraso'] is not None else '?'})\n"
         lineas.append(bloque)
