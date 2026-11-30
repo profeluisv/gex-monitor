@@ -99,9 +99,18 @@ def horario_hoy(ahora):
 	cierra = pd.Timestamp(datetime(dia.year, dia.month, dia.day, ch, 0), tz=NYSE_TZ)
 	return (ahora, abre, cierra)
 
+def _dia_nyse_siguiente(d):
+	cur = d + timedelta(days=1)
+	while not _es_dia_nyse(cur):
+		cur += timedelta(days=1)
+	return cur
+
 def estado_sesion(ahora):
 	ahora, abre, cierra = horario_hoy(ahora)
-	if abre is None or ahora >= cierra:
+	if abre is None:
+		dia_siguiente = _dia_nyse_siguiente(ahora.date())
+		return 'pre' if dia_siguiente == ahora.date() + timedelta(days=1) else 'cierre'
+	if ahora >= cierra:
 		return 'cierre'
 	return 'pre' if ahora < abre else 'sesion'
 
@@ -379,8 +388,8 @@ def _lineas_niveles(r):
 	iv_txt = f" (IV: {r['iv_spot'] * 100:.1f}%)" if r.get('iv_spot') is not None else ''
 	return (cw, pw, fl, gamma_txt, iv_txt)
 
-def formatear_preapertura(resultados, ahora_ny, fecha_ref):
-	lineas = ['<b>GEX Monitor v17.1 · PLAN PRE-APERTURA</b>', f'Día: {ahora_ny:%Y-%m-%d}', f'Referencia: cierre {fecha_ref:%Y-%m-%d}', '']
+def formatear_preapertura(resultados, ahora_ny, fecha_ref, fecha_plan):
+	lineas = ['<b>GEX Monitor v17.1 · PLAN PRE-APERTURA</b>', f'Día: {fecha_plan:%Y-%m-%d}', f'Referencia: cierre {fecha_ref:%Y-%m-%d}', '']
 	for r in resultados:
 		if r.get('maximo') is None or r.get('minimo') is None or r.get('iv_spot') is None:
 			continue
@@ -444,10 +453,12 @@ def main():
 	if ENVIAR_SOLO_EN_SESION and estado == 'cierre' and (not forzar):
 		log(f"Sesión NY en estado '{estado}'. Se omite envío.")
 		return
-	fecha_ref = _dia_nyse_anterior(ahora_ny.date()) if preapertura else None
+	fecha_plan = _dia_nyse_siguiente(ahora_ny.date()) if preapertura and (not _es_dia_nyse(ahora_ny.date())) else ahora_ny.date()
+	fecha_ref = _dia_nyse_anterior(fecha_plan) if preapertura else None
+	ahora_calculo = ahora_ny if _es_dia_nyse(ahora_ny.date()) else pd.Timestamp(fecha_plan, tz=NYSE_TZ) + pd.Timedelta(hours=9, minutes=29)
 	resultados, sin_datos = ([], [])
 	for idx, ticker in enumerate(TICKERS):
-		res = calcular_gex(ticker, TARGET_DTE, ahora=ahora_ny)
+		res = calcular_gex(ticker, TARGET_DTE, ahora=ahora_calculo)
 		if res is None:
 			sin_datos.append(ticker)
 		elif preapertura:
@@ -465,7 +476,7 @@ def main():
 		if not validos:
 			log('No hay datos verificables de la última sesión para el plan preapertura.')
 			return
-		mensaje = formatear_preapertura(validos, ahora_ny, fecha_ref)
+		mensaje = formatear_preapertura(validos, ahora_ny, fecha_ref, fecha_plan)
 		n_enviados = len(validos)
 	else:
 		if not resultados:
