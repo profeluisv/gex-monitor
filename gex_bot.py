@@ -1,4 +1,4 @@
-# GEX MONITOR v17.1 - GitHub Actions + Telegram
+# GEX MONITOR v18.1 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -92,6 +92,8 @@ def _num(x):
   return v if np.isfinite(v) else None
  except (TypeError, ValueError):
   return None
+def _pc(w):
+ return "" if w is None else (f" · {w:.0%}" if w >= 0.01 else f" · {w:.1%}")
 def descargar_cadena(ticker, reintentos=3):
  url = f"https://cdn.cboe.com/api/global/delayed_quotes/options/{CBOE_SYMBOL.get(ticker.upper(), ticker.upper())}.json"
  err = None
@@ -274,9 +276,12 @@ def calcular_gex(ticker, target_dte=TARGET_DTE, payload=None, ahora=None):
  np.add.at(gc, idx_k[es_c], gex_i[es_c])
  np.add.at(gneg, idx_k[~es_c], gex_i[~es_c])
  gp = -gneg
+ bruto = float(np.abs(gex_i).sum())
  cw, pw = _resolver_muros(ks, gc, gp)
  net_cw = float(gc[int(np.searchsorted(ks, cw))] - gp[int(np.searchsorted(ks, cw))]) if cw is not None else None
  net_pw = float(gc[int(np.searchsorted(ks, pw))] - gp[int(np.searchsorted(ks, pw))]) if pw is not None else None
+ w_cw = abs(net_cw) / bruto if (net_cw is not None and bruto > 0) else None
+ w_pw = abs(net_pw) / bruto if (net_pw is not None and bruto > 0) else None
  flip = None
  if len(ks) > 1:
   v = curva(ks)
@@ -300,13 +305,13 @@ def calcular_gex(ticker, target_dte=TARGET_DTE, payload=None, ahora=None):
  amp = amplitud(spot, iv_s, pd.Timestamp(ahora), abre, cierra) if (fresco or (abre is not None and ahora < abre)) else None
  return {"ticker": ticker, "dte": rango_dte, "spot": spot, "iv_spot": iv_s, "maximo": maximo, "minimo": minimo,
    "call_wall": cw, "put_wall": pw, "net_cw": net_cw, "net_pw": net_pw, "flip": flip, "net_flip": net_flip,
-   "net_gex": net_gex, "retraso": retraso, "fresco": fresco, "amp": amp, "ts_dato": ts_dato}
+   "net_gex": net_gex, "retraso": retraso, "fresco": fresco, "amp": amp, "ts_dato": ts_dato, "w_cw": w_cw, "w_pw": w_pw}
 def formatear_mensaje(resultados, ahora_ny, sin_datos=None, plan=False):
  sin_datos = sin_datos or []
  if not resultados and not sin_datos: return None
  fd = [r["ts_dato"] for r in resultados if r.get("ts_dato") is not None]
- if plan: lineas = ["<b>GEX Monitor v17.1 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
- else: lineas = ["<b>GEX Monitor v17.1</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
+ if plan: lineas = ["<b>GEX Monitor v18.1 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
+ else: lineas = ["<b>GEX Monitor v18.1</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
  hay_disputa = False
  for r in resultados:
   amp = r.get("amp")
@@ -315,12 +320,12 @@ def formatear_mensaje(resultados, ahora_ny, sin_datos=None, plan=False):
   fl = f"${r['flip']:.2f}" if r["flip"] is not None else "N/A"
   if r.get("net_flip") is not None: fl += f" ({_fm(r['net_flip'])})"
   if r["net_cw"] is not None:
-   cw += f" ({_fm(r['net_cw'])})"
+   cw += f" ({_fm(r['net_cw'])}{_pc(r.get('w_cw'))})"
    if r["net_cw"] < 0:
     cw += " ⚠️"
     hay_disputa = True
   if r["net_pw"] is not None:
-   pw += f" ({_fm(r['net_pw'])})"
+   pw += f" ({_fm(r['net_pw'])}{_pc(r.get('w_pw'))})"
    if r["net_pw"] > 0:
     pw += " ⚠️"
     hay_disputa = True
