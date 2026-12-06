@@ -335,7 +335,7 @@ def formatear_mensaje(resultados, ahora_ny, sin_datos=None, plan=False):
     (r["flip"], 1, f"🟦 Flip: {fl}"), (r["put_wall"], 0, f"🟥 Put wall: {pw}")]
   niveles.sort(key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
   mm_txt = f"Máx/Mín día: ${r['maximo']:.2f} - ${r['minimo']:.2f}\n" if (r.get("maximo") is not None and r.get("minimo") is not None) else ""
-  bloque = (f"<b>Ticker: {r['ticker']}</b>\nDTE: {r['dte']}\n{mm_txt}\n"
+  bloque = (f"--------------------\n<b>Ticker: {r['ticker']}</b>\nDTE: {r['dte']}\n{mm_txt}\n"
     f"Net GEX:\n{_fm(r['net_gex'])}\n{gamma_txt}\n\n" + "\n".join(x[2] for x in niveles) + "\n")
   if amp: bloque += f"📏 Rango {'diario' if plan else 'hasta cierre'}: ±${amp['sig_rest']:.2f} ({amp['pct']:.2f}%)\n"
   if not r["fresco"] and not plan:
