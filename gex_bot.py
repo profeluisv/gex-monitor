@@ -1,10 +1,10 @@
-# GEX MONITOR v18.1 - GitHub Actions + Telegram
+# GEX MONITOR v18.2 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
 import numpy as np, pandas as pd, requests
 from curl_cffi import requests as cffi_requests
-TICKERS = ["SPX", "SPY", "QQQ", "GLD", "USO", "IBIT"]
+TICKERS = ["SPX", "NDX", "SPY", "QQQ", "IWM", "TLT", "GLD", "IBIT"]
 TARGET_DTE = 1
 TOKEN = "8624586813:AAE3Vvh-ic3WIddMJI-b4X2QF6Ii8AP2VD4"
 CHAT_ID = "@gex_monitor"
@@ -14,8 +14,8 @@ MULT_CONTRATO = 100
 PCT_MOV = 0.01
 DATO_MAX_RETRASO_MIN = 45
 IV_MAX = 3.0
-CBOE_SYMBOL = {"SPX": "_SPX"}
-CBOE_ROOTS = {"SPX": {"SPX", "SPXW"}}
+CBOE_SYMBOL = {"SPX": "_SPX", "NDX": "_NDX"}
+CBOE_ROOTS = {"SPX": {"SPX", "SPXW"}, "NDX": {"NDX", "NDXP"}}
 OCC_REGEX = re.compile(r"^(?P<root>[A-Z]{1,6}\d?)(?P<date>\d{6})(?P<cp>[CP])(?P<strike>\d{8})$")
 HEADERS = {"Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9", "Origin": "https://www.cboe.com", "Referer": "https://www.cboe.com/"}
 _SESSION = cffi_requests.Session(impersonate="chrome")
@@ -310,8 +310,8 @@ def formatear_mensaje(resultados, ahora_ny, sin_datos=None, plan=False):
  sin_datos = sin_datos or []
  if not resultados and not sin_datos: return None
  fd = [r["ts_dato"] for r in resultados if r.get("ts_dato") is not None]
- if plan: lineas = ["<b>GEX Monitor v18.1 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
- else: lineas = ["<b>GEX Monitor v18.1</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
+ if plan: lineas = ["<b>GEX Monitor v18.2 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
+ else: lineas = ["<b>GEX Monitor v18.2</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
  hay_disputa = False
  for r in resultados:
   amp = r.get("amp")
