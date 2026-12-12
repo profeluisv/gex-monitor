@@ -1,4 +1,4 @@
-# GEX MONITOR v18.2 - GitHub Actions + Telegram
+# GEX MONITOR v18.3 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -14,6 +14,7 @@ MULT_CONTRATO = 100
 PCT_MOV = 0.01
 DATO_MAX_RETRASO_MIN = 45
 IV_MAX = 3.0
+Z_COLA = 2.0
 CBOE_SYMBOL = {"SPX": "_SPX", "NDX": "_NDX"}
 CBOE_ROOTS = {"SPX": {"SPX", "SPXW"}, "NDX": {"NDX", "NDXP"}}
 OCC_REGEX = re.compile(r"^(?P<root>[A-Z]{1,6}\d?)(?P<date>\d{6})(?P<cp>[CP])(?P<strike>\d{8})$")
@@ -92,8 +93,11 @@ def _num(x):
   return v if np.isfinite(v) else None
  except (TypeError, ValueError):
   return None
-def _pc(w):
- return "" if w is None else (f" · {w:.0%}" if w >= 0.01 else f" · {w:.1%}")
+def _sd(x):
+ return f"{'+' if x >= 0 else '-'}${abs(x):.2f}"
+def desde_cierre(spot, prev, iv):
+ if prev is None or iv is None or prev <= 0 or abs(spot / prev - 1) > 0.5: return None
+ return {"dif": spot - prev, "pct": (spot / prev - 1) * 100.0, "z": (spot - prev) / (spot * iv / np.sqrt(252.0))}
 def descargar_cadena(ticker, reintentos=3):
  url = f"https://cdn.cboe.com/api/global/delayed_quotes/options/{CBOE_SYMBOL.get(ticker.upper(), ticker.upper())}.json"
  err = None
@@ -276,12 +280,9 @@ def calcular_gex(ticker, target_dte=TARGET_DTE, payload=None, ahora=None):
  np.add.at(gc, idx_k[es_c], gex_i[es_c])
  np.add.at(gneg, idx_k[~es_c], gex_i[~es_c])
  gp = -gneg
- bruto = float(np.abs(gex_i).sum())
  cw, pw = _resolver_muros(ks, gc, gp)
  net_cw = float(gc[int(np.searchsorted(ks, cw))] - gp[int(np.searchsorted(ks, cw))]) if cw is not None else None
  net_pw = float(gc[int(np.searchsorted(ks, pw))] - gp[int(np.searchsorted(ks, pw))]) if pw is not None else None
- w_cw = abs(net_cw) / bruto if (net_cw is not None and bruto > 0) else None
- w_pw = abs(net_pw) / bruto if (net_pw is not None and bruto > 0) else None
  flip = None
  if len(ks) > 1:
   v = curva(ks)
@@ -303,15 +304,24 @@ def calcular_gex(ticker, target_dte=TARGET_DTE, payload=None, ahora=None):
  retraso = (pd.Timestamp(ahora).tz_convert(NYSE_TZ) - ts_dato).total_seconds() / 60 if ts_dato is not None else None
  fresco = retraso is not None and retraso <= DATO_MAX_RETRASO_MIN and (abre is None or ts_dato >= abre)
  amp = amplitud(spot, iv_s, pd.Timestamp(ahora), abre, cierra) if (fresco or (abre is not None and ahora < abre)) else None
+ d = payload["data"]
+ prev = _num(d.get("prev_day_close"))
+ if prev is None or prev <= 0:
+  ch = _num(d.get("price_change"))
+  prev = spot - ch if ch is not None else None
+  if prev is None:
+   pc = _num(d.get("price_change_percent"))
+   prev = spot / (1 + pc / 100.0) if (pc is not None and pc > -100) else None
+ zc = desde_cierre(spot, prev, iv_s) if fresco else None
  return {"ticker": ticker, "dte": rango_dte, "spot": spot, "iv_spot": iv_s, "maximo": maximo, "minimo": minimo,
    "call_wall": cw, "put_wall": pw, "net_cw": net_cw, "net_pw": net_pw, "flip": flip, "net_flip": net_flip,
-   "net_gex": net_gex, "retraso": retraso, "fresco": fresco, "amp": amp, "ts_dato": ts_dato, "w_cw": w_cw, "w_pw": w_pw}
+   "net_gex": net_gex, "retraso": retraso, "fresco": fresco, "amp": amp, "ts_dato": ts_dato, "zc": zc}
 def formatear_mensaje(resultados, ahora_ny, sin_datos=None, plan=False):
  sin_datos = sin_datos or []
  if not resultados and not sin_datos: return None
  fd = [r["ts_dato"] for r in resultados if r.get("ts_dato") is not None]
- if plan: lineas = ["<b>GEX Monitor v18.2 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
- else: lineas = ["<b>GEX Monitor v18.2</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
+ if plan: lineas = ["<b>GEX Monitor v18.3 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
+ else: lineas = ["<b>GEX Monitor v18.3</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
  hay_disputa = False
  for r in resultados:
   amp = r.get("amp")
@@ -320,12 +330,12 @@ def formatear_mensaje(resultados, ahora_ny, sin_datos=None, plan=False):
   fl = f"${r['flip']:.2f}" if r["flip"] is not None else "N/A"
   if r.get("net_flip") is not None: fl += f" ({_fm(r['net_flip'])})"
   if r["net_cw"] is not None:
-   cw += f" ({_fm(r['net_cw'])}{_pc(r.get('w_cw'))})"
+   cw += f" ({_fm(r['net_cw'])})"
    if r["net_cw"] < 0:
     cw += " ⚠️"
     hay_disputa = True
   if r["net_pw"] is not None:
-   pw += f" ({_fm(r['net_pw'])}{_pc(r.get('w_pw'))})"
+   pw += f" ({_fm(r['net_pw'])})"
    if r["net_pw"] > 0:
     pw += " ⚠️"
     hay_disputa = True
@@ -335,9 +345,11 @@ def formatear_mensaje(resultados, ahora_ny, sin_datos=None, plan=False):
     (r["flip"], 1, f"🟦 Flip: {fl}"), (r["put_wall"], 0, f"🟥 Put wall: {pw}")]
   niveles.sort(key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
   mm_txt = f"Máx/Mín día: ${r['maximo']:.2f} - ${r['minimo']:.2f}\n" if (r.get("maximo") is not None and r.get("minimo") is not None) else ""
-  bloque = (f"--------------------\n<b>Ticker: {r['ticker']}</b>\nDTE: {r['dte']}\n{mm_txt}\n"
+  bloque = ("--------------------\n" f"<b>Ticker: {r['ticker']}</b>\nDTE: {r['dte']}\n{mm_txt}\n"
     f"Net GEX:\n{_fm(r['net_gex'])}\n{gamma_txt}\n\n" + "\n".join(x[2] for x in niveles) + "\n")
-  if amp: bloque += f"📏 Rango {'diario' if plan else 'hasta cierre'}: ±${amp['sig_rest']:.2f} ({amp['pct']:.2f}%)\n"
+  if amp: bloque += f"📏 Rango {'diario' if plan else 'hasta cierre'}: ±${amp['sig_rest']:.2f} ({amp['pct']:+.2f}%)\n"
+  zc = r.get("zc")
+  if zc: bloque += f"📍 Desde cierre ant.: {_sd(zc['dif'])} ({zc['pct']:+.2f}%) · {zc['z']:+.1f}σ{' ⚠️ cola' if abs(zc['z']) >= Z_COLA else ''}\n"
   if not r["fresco"] and not plan:
    ret = _txt_retraso(r["retraso"]) if r["retraso"] is not None else "?"
    bloque += f"⚠️ Dato no actualizado (retraso {ret})\n"
