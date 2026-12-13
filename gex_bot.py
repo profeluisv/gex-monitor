@@ -1,3 +1,4 @@
+
 # GEX MONITOR v18.4 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
@@ -287,14 +288,16 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   nv = sorted([(r["cw"], 3, f"🟩 Call wall: {cw}"), (r["spot"], 2, f"🟧 Spot: ${r['spot']:.2f}{ivt}"), (r["flip"], 1, f"🟦 Flip: {fl}"), (r["pw"], 0, f"🟥 Put wall: {pw}")], key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
   mm = f"Máx/Mín día: ${r['mx']:.2f} - ${r['mn']:.2f}\n" if (r["mx"] is not None and r["mn"] is not None) else ""
   b = "--------------------\n" f"<b>Ticker: {r['t']}</b>\nDTE: {r['dte']}\n{mm}\nNet GEX:\n{fm(r['net'])}\n{g}\n\n" + "\n".join(x[2] for x in nv) + "\n"
-  if r["amp"]: b += f"📏 Rango {'diario' if plan else 'hasta cierre'}: ±${r['amp']:.2f} ({r['amp'] / r['spot'] * 100.0:+.2f}%)\n"
+  e = ""
+  if r["amp"]: e += f"📏 Rango {'diario' if plan else 'hasta cierre'}: ±${r['amp']:.2f} ({r['amp'] / r['spot'] * 100.0:+.2f}%)\n"
   z = r["zc"]
-  if z: b += f"📍 Desde cierre ant.: {sd(z[0])} ({z[1]:+.2f}%) · {z[2]:+.1f}σ{' ⚠️ cola' if abs(z[2]) >= ZC else ''}\n"
+  if z: e += f"📍 Desde cierre ant.: {sd(z[0])} ({z[1]:+.2f}%) · {z[2]:+.1f}σ{' ⚠️ cola' if abs(z[2]) >= ZC else ''}\n"
+  if e: b += "\n" + e
   if r["sd"]:
    base, s1, zz = r["sd"]
-   b += f"SD IV ({'apertura' if r['ap'] is not None else 'spot'} ${base:.2f}):\n"
+   b += f"\nSD IV ({'apertura' if r['ap'] is not None else 'spot'} ${base:.2f}):\n"
    for n in (1, 2, 3): b += f"{n}SD: ±${n * s1:.2f} (±{n * s1 / base * 100.0:.2f}%) | ${base - n * s1:.2f} / ${base + n * s1:.2f}\n"
-   if r["ap"] is not None: b += f"📍 Desde apertura: {sd(r['spot'] - r['ap'])} ({(r['spot'] / r['ap'] - 1) * 100.0:+.2f}%) · {zz:+.1f}σ{' ⚠️ cola' if abs(zz) >= ZC else ''}\n"
+   if r["ap"] is not None: b += f"\n📍 Desde apertura: {sd(r['spot'] - r['ap'])} ({(r['spot'] / r['ap'] - 1) * 100.0:+.2f}%) · {zz:+.1f}σ{' ⚠️ cola' if abs(zz) >= ZC else ''}\n"
   if not r["fresco"] and not plan: b += f"⚠️ Dato no actualizado (retraso {txt(r['ret']) if r['ret'] is not None else '?'})\n"
   L.append(b)
  if sin: L.append(f"⚠️ Sin datos actualizados: {', '.join(sin)}\n")
