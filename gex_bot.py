@@ -1,40 +1,32 @@
-# GEX MONITOR v18.3 - GitHub Actions + Telegram
+# GEX MONITOR v18.4 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
 import numpy as np, pandas as pd, requests
-from curl_cffi import requests as cffi_requests
+from curl_cffi import requests as cf
 TICKERS = ["SPX", "NDX", "SPY", "QQQ", "IWM", "TLT", "GLD", "IBIT"]
-TARGET_DTE = 1
+TDTE = 1
 TOKEN = "8624586813:AAE3Vvh-ic3WIddMJI-b4X2QF6Ii8AP2VD4"
 CHAT_ID = "@gex_monitor"
-ENVIAR_SOLO_EN_SESION = True
-NYSE_TZ = "America/New_York"
-MULT_CONTRATO = 100
-PCT_MOV = 0.01
-DATO_MAX_RETRASO_MIN = 45
-IV_MAX = 3.0
-Z_COLA = 2.0
-CBOE_SYMBOL = {"SPX": "_SPX", "NDX": "_NDX"}
-CBOE_ROOTS = {"SPX": {"SPX", "SPXW"}, "NDX": {"NDX", "NDXP"}}
-OCC_REGEX = re.compile(r"^(?P<root>[A-Z]{1,6}\d?)(?P<date>\d{6})(?P<cp>[CP])(?P<strike>\d{8})$")
-HEADERS = {"Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9", "Origin": "https://www.cboe.com", "Referer": "https://www.cboe.com/"}
-_SESSION = cffi_requests.Session(impersonate="chrome")
-_INV = NormalDist().inv_cdf
-_FERIADOS = {}
-def log(msg):
- print(f"[{pd.Timestamp.now(tz=NYSE_TZ):%Y-%m-%d %H:%M:%S} NY] {msg}", flush=True)
-def _nth_weekday(year, month, weekday, n):
+SOLO_SESION = True
+TZ = "America/New_York"
+MULT, PCT, RMAX, IV_MAX, ZC = 100, 0.01, 45, 3.0, 2.0
+SYM = {"SPX": "_SPX", "NDX": "_NDX"}
+ROOTS = {"SPX": {"SPX", "SPXW"}, "NDX": {"NDX", "NDXP"}}
+OCC = re.compile(r"^(?P<root>[A-Z]{1,6}\d?)(?P<date>\d{6})(?P<cp>[CP])(?P<strike>\d{8})$")
+H = {"Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9", "Origin": "https://www.cboe.com", "Referer": "https://www.cboe.com/"}
+SES = cf.Session(impersonate="chrome")
+INV = NormalDist().inv_cdf
+FER = {}
+def log(m): print(f"[{pd.Timestamp.now(tz=TZ):%Y-%m-%d %H:%M:%S} NY] {m}", flush=True)
+def nth(y, m, wd, n):
  if n > 0:
-  d = date(year, month, 1)
-  return d + timedelta(days=(weekday - d.weekday()) % 7 + 7 * (n - 1))
- last = date(year, month + 1, 1) - timedelta(days=1) if month < 12 else date(year, 12, 31)
- return last - timedelta(days=(last.weekday() - weekday) % 7)
-def _observado(d):
- if d.weekday() == 5: return d - timedelta(days=1)
- if d.weekday() == 6: return d + timedelta(days=1)
- return d
-def _viernes_santo(y):
+  d = date(y, m, 1)
+  return d + timedelta(days=(wd - d.weekday()) % 7 + 7 * (n - 1))
+ last = date(y, m + 1, 1) - timedelta(days=1) if m < 12 else date(y, 12, 31)
+ return last - timedelta(days=(last.weekday() - wd) % 7)
+def obs(d): return d - timedelta(days=1) if d.weekday() == 5 else (d + timedelta(days=1) if d.weekday() == 6 else d)
+def vsanto(y):
  a = y % 19
  b, c = divmod(y, 100)
  d, e = divmod(b, 4)
@@ -46,357 +38,307 @@ def _viernes_santo(y):
  m = (a + 11 * h + 22 * l) // 451
  x = h + l - 7 * m + 114
  return date(y, x // 31, (x % 31) + 1) - timedelta(days=2)
-def _feriados_nyse(y):
- if y not in _FERIADOS:
+def feriados(y):
+ if y not in FER:
   nyd = date(y, 1, 1)
-  fer = {_nth_weekday(y, 1, 0, 3), _nth_weekday(y, 2, 0, 3), _viernes_santo(y), _nth_weekday(y, 5, 0, -1),
-   _observado(date(y, 7, 4)), _nth_weekday(y, 9, 0, 1), _nth_weekday(y, 11, 3, 4), _observado(date(y, 12, 25))}
+  fer = {nth(y, 1, 0, 3), nth(y, 2, 0, 3), vsanto(y), nth(y, 5, 0, -1), obs(date(y, 7, 4)), nth(y, 9, 0, 1), nth(y, 11, 3, 4), obs(date(y, 12, 25))}
   if nyd.weekday() == 6: fer.add(date(y, 1, 2))
   elif nyd.weekday() != 5: fer.add(nyd)
-  if y >= 2022: fer.add(_observado(date(y, 6, 19)))
-  _FERIADOS[y] = fer
- return _FERIADOS[y]
-def _es_dia_nyse(d):
- return d.weekday() < 5 and d not in _feriados_nyse(d.year)
-def _dias_habiles(inicio, fin):
- cur, n = inicio, 0
- while cur <= fin:
-  if _es_dia_nyse(cur): n += 1
-  cur += timedelta(days=1)
- return n
-def horario_hoy(ahora):
+  if y >= 2022: fer.add(obs(date(y, 6, 19)))
+  FER[y] = fer
+ return FER[y]
+def es_dia(d): return d.weekday() < 5 and d not in feriados(d.year)
+def dias_hab(i, f): return sum(es_dia(i + timedelta(days=k)) for k in range((f - i).days + 1))
+def horario(ahora):
  ahora = pd.Timestamp(ahora)
- if ahora.tzinfo is None: ahora = ahora.tz_localize(NYSE_TZ)
- dia = ahora.tz_convert(NYSE_TZ).date()
- if not _es_dia_nyse(dia): return ahora, None, None
- medios = {_nth_weekday(dia.year, 11, 3, 4) + timedelta(days=1), date(dia.year, 7, 3), date(dia.year, 12, 24)}
- ch = 13 if dia in medios else 16
- return ahora, pd.Timestamp(datetime(dia.year, dia.month, dia.day, 9, 30), tz=NYSE_TZ), pd.Timestamp(datetime(dia.year, dia.month, dia.day, ch, 0), tz=NYSE_TZ)
+ if ahora.tzinfo is None: ahora = ahora.tz_localize(TZ)
+ d = ahora.tz_convert(TZ).date()
+ if not es_dia(d): return ahora, None, None
+ ch = 13 if d in {nth(d.year, 11, 3, 4) + timedelta(days=1), date(d.year, 7, 3), date(d.year, 12, 24)} else 16
+ return ahora, pd.Timestamp(datetime(d.year, d.month, d.day, 9, 30), tz=TZ), pd.Timestamp(datetime(d.year, d.month, d.day, ch, 0), tz=TZ)
 def estado_sesion(ahora):
- ahora, abre, cierra = horario_hoy(ahora)
+ ahora, abre, cierra = horario(ahora)
  if abre is None or ahora >= cierra: return "cierre"
  return "pre" if ahora < abre else "sesion"
-def _phi(x):
- return np.exp(-0.5 * x * x) / np.sqrt(2.0 * np.pi)
-def _fm(x):
+phi = lambda x: np.exp(-0.5 * x * x) / np.sqrt(2.0 * np.pi)
+txt = lambda m: f"{m:.0f} min" if m < 120 else (f"{m / 60:.1f} h" if m < 2880 else f"{m / 1440:.1f} días")
+sd = lambda x: f"{'+' if x >= 0 else '-'}${abs(x):.2f}"
+def fm(x):
  a = abs(x)
  if a >= 1e6: return f"{x / 1e6:+.1f}M"
  if a >= 1e3: return f"{x / 1e3:+.0f}K"
  return f"{x:+.0f}"
-def _txt_retraso(m):
- if m < 120: return f"{m:.0f} min"
- if m < 2880: return f"{m / 60:.1f} h"
- return f"{m / 1440:.1f} días"
-def _num(x):
+def num(x):
  try:
   v = float(x)
   return v if np.isfinite(v) else None
- except (TypeError, ValueError):
-  return None
-def _sd(x):
- return f"{'+' if x >= 0 else '-'}${abs(x):.2f}"
-def desde_cierre(spot, prev, iv):
- if prev is None or iv is None or prev <= 0 or abs(spot / prev - 1) > 0.5: return None
- return {"dif": spot - prev, "pct": (spot / prev - 1) * 100.0, "z": (spot - prev) / (spot * iv / np.sqrt(252.0))}
-def descargar_cadena(ticker, reintentos=3):
- url = f"https://cdn.cboe.com/api/global/delayed_quotes/options/{CBOE_SYMBOL.get(ticker.upper(), ticker.upper())}.json"
+ except (TypeError, ValueError): return None
+def descargar(tk):
+ url = f"https://cdn.cboe.com/api/global/delayed_quotes/options/{SYM.get(tk, tk)}.json"
  err = None
- for i in range(reintentos):
+ for i in range(3):
   try:
-   r = _SESSION.get(url, headers=HEADERS, timeout=30)
+   r = SES.get(url, headers=H, timeout=30)
    if r.status_code == 403: raise ValueError(f"403 Forbidden ({r.url})")
    r.raise_for_status()
-   payload = r.json()
-   _ = payload["data"]["current_price"], payload["data"]["options"]
-   return payload
+   p = r.json()
+   _ = p["data"]["current_price"], p["data"]["options"]
+   return p
   except Exception as e:
    err = e
    time.sleep(2 * (i + 1))
- log(f"Error con {ticker}: {err}")
- return None
-def hora_dato(payload):
- trades = [t for t in (o.get("last_trade_time") for o in payload["data"]["options"]) if isinstance(t, str) and t.strip()]
- cand = ([(max(trades), NYSE_TZ)] if trades else []) + [(payload.get("timestamp"), "UTC"), (payload["data"].get("last_trade_time"), "UTC")]
- for valor, zona in cand:
-  try: t = pd.Timestamp(valor)
+ log(f"Error con {tk}: {err}")
+def hora_dato(p):
+ tr = [t for t in (o.get("last_trade_time") for o in p["data"]["options"]) if isinstance(t, str) and t.strip()]
+ for v, z in ([(max(tr), TZ)] if tr else []) + [(p.get("timestamp"), "UTC"), (p["data"].get("last_trade_time"), "UTC")]:
+  try: t = pd.Timestamp(v)
   except (ValueError, TypeError): continue
-  if not pd.isna(t): return (t.tz_localize(zona) if t.tzinfo is None else t).tz_convert(NYSE_TZ)
- return None
-def subyacente_implicito(spot, K, GRP, SG, BID, ASK):
+  if not pd.isna(t): return (t.tz_localize(z) if t.tzinfo is None else t).tz_convert(TZ)
+def sub_impl(spot, K, GRP, SG, BID, ASK):
  q = {}
  for k, g, sg, b, a in zip(K, GRP, SG, BID, ASK):
   if np.isfinite(b) and np.isfinite(a) and b > 0 and a >= b: q[(k, g, sg > 0)] = ((a + b) / 2.0, a - b)
  est = []
- for (k, g, call), (mc, sc) in q.items():
-  if call and (k, g, False) in q:
+ for (k, g, c), (mc, sc) in q.items():
+  if c and (k, g, False) in q:
    mp, sp = q[(k, g, False)]
    est.append((abs(k - spot), sc + sp, k + mc - mp))
  if len(est) < 3: return None
- cerca = sorted(sorted(est, key=lambda x: x[0])[:20], key=lambda x: x[1])[:5]
- return float(np.median([x[2] for x in cerca]))
-def calibrar_t(s, iv, g, d, es_call):
- ok = np.isfinite(g) & np.isfinite(d) & (g > 0) & np.where(es_call, (d > 0) & (d < 1), (d < 0) & (d > -1))
+ return float(np.median([x[2] for x in sorted(sorted(est, key=lambda x: x[0])[:20], key=lambda x: x[1])[:5]]))
+def calibrar_t(s, iv, g, d, ec):
+ ok = np.isfinite(g) & np.isfinite(d) & (g > 0) & np.where(ec, (d > 0) & (d < 1), (d < 0) & (d > -1))
  if ok.sum() < 3: return None
- iv, g, d, es_call = iv[ok], g[ok], d[ok], es_call[ok]
+ iv, g, d, ec = iv[ok], g[ok], d[ok], ec[ok]
  top = g >= 0.5 * g.max()
- d1 = np.array([_INV(x if c else x + 1.0) for x, c in zip(d[top], es_call[top])])
- t = (_phi(d1) / (s * iv[top] * g[top])) ** 2
+ d1 = np.array([INV(x if c else x + 1.0) for x, c in zip(d[top], ec[top])])
+ t = (phi(d1) / (s * iv[top] * g[top])) ** 2
  t = t[np.isfinite(t) & (t > 0)]
  return float(np.median(t)) if len(t) else None
 def iv_otm(K, GRP, SG, IV, s_ref):
- por_strike = {}
- for k, g, sg, iv in zip(K, GRP, SG, IV): por_strike.setdefault((k, g), {})[sg > 0] = iv
+ ps = {}
+ for k, g, sg, iv in zip(K, GRP, SG, IV): ps.setdefault((k, g), {})[sg > 0] = iv
  out = np.empty(len(K))
  for n, (k, g, sg) in enumerate(zip(K, GRP, SG)):
-  lados = por_strike[(k, g)]
-  if True in lados and False in lados: out[n] = lados[True] if k >= s_ref else lados[False]
-  else: out[n] = lados[sg > 0]
+  l = ps[(k, g)]
+  out[n] = (l[True] if k >= s_ref else l[False]) if (True in l and False in l) else l[sg > 0]
  return out
 def iv_spot(K, DTE, IVU, s_ref):
  mk = DTE == DTE.max()
  ks, ivs = K[mk], IVU[mk]
  if len(ks) == 0: return None
  uk, inv = np.unique(ks, return_inverse=True)
- uiv = np.array([ivs[inv == i].mean() for i in range(len(uk))])
- if len(uk) == 1 or s_ref <= uk[0]: return float(uiv[0])
- if s_ref >= uk[-1]: return float(uiv[-1])
+ u = np.array([ivs[inv == i].mean() for i in range(len(uk))])
+ if len(uk) == 1 or s_ref <= uk[0]: return float(u[0])
+ if s_ref >= uk[-1]: return float(u[-1])
  hi = int(np.searchsorted(uk, s_ref))
  lo = hi - 1
  k0, k1 = uk[lo], uk[hi]
- if k1 <= k0: return float(uiv[lo])
+ if k1 <= k0: return float(u[lo])
  w = (s_ref - k0) / (k1 - k0)
- var = (1.0 - w) * (uiv[lo] ** 2) + w * (uiv[hi] ** 2)
+ var = (1.0 - w) * (u[lo] ** 2) + w * (u[hi] ** 2)
  return float(np.sqrt(var)) if var > 0 else None
-def _cum_var(u, c1=2.0, t1=0.06, c2=1.0, t2=0.10):
+def cum_var(u, c1=2.0, t1=0.06, c2=1.0, t2=0.10):
  u = min(max(u, 0.0), 1.0)
  g = lambda x: x + c1 * t1 * (1.0 - np.exp(-x / t1)) + c2 * t2 * (np.exp(-(1.0 - x) / t2) - np.exp(-1.0 / t2))
  return float(g(u) / g(1.0))
 def amplitud(spot, iv, ahora, abre, cierra):
  if iv is None or abre is None or cierra is None or ahora >= cierra: return None
- f = 0.0 if ahora < abre else _cum_var((ahora - abre).total_seconds() / (cierra - abre).total_seconds())
- s = spot * iv / np.sqrt(252.0) * np.sqrt(max(1.0 - f, 1e-9))
- return {"sig_rest": float(s), "pct": float(s / spot * 100.0)}
-def _resolver_muros(ks, gc, gp):
+ f = 0.0 if ahora < abre else cum_var((ahora - abre).total_seconds() / (cierra - abre).total_seconds())
+ return float(spot * iv / np.sqrt(252.0) * np.sqrt(max(1.0 - f, 1e-9)))
+def muros(ks, gc, gp):
  if gc.max() > 0 and gp.max() > 0:
   ic, ip = int(np.argmax(gc)), int(np.argmax(gp))
   if ks[ic] > ks[ip]: return float(ks[ic]), float(ks[ip])
   mejor = None
-  m_p = ks < ks[ic]
-  if m_p.any() and gp[m_p].max() > 0:
-   j = int(np.flatnonzero(m_p)[np.argmax(gp[m_p])])
+  mp = ks < ks[ic]
+  if mp.any() and gp[mp].max() > 0:
+   j = int(np.flatnonzero(mp)[np.argmax(gp[mp])])
    mejor = (gc[ic] + gp[j], float(ks[ic]), float(ks[j]))
-  m_c = ks > ks[ip]
-  if m_c.any() and gc[m_c].max() > 0:
-   j = int(np.flatnonzero(m_c)[np.argmax(gc[m_c])])
+  mc = ks > ks[ip]
+  if mc.any() and gc[mc].max() > 0:
+   j = int(np.flatnonzero(mc)[np.argmax(gc[mc])])
    cand = (gc[j] + gp[ip], float(ks[j]), float(ks[ip]))
    if mejor is None or cand[0] > mejor[0]: mejor = cand
   return (mejor[1], mejor[2]) if mejor is not None else (None, None)
- cw = float(ks[np.argmax(gc)]) if gc.max() > 0 else None
- pw = float(ks[np.argmax(gp)]) if gp.max() > 0 else None
- return cw, pw
-def calcular_gex(ticker, target_dte=TARGET_DTE, payload=None, ahora=None):
- ticker = ticker.upper()
- payload = descargar_cadena(ticker) if payload is None else payload
- if payload is None: return None
- spot = _num(payload["data"]["current_price"])
- options = payload["data"]["options"]
- if spot is None or spot <= 0 or not options:
-  log(f"Datos de Cboe inválidos para {ticker}.")
+ return (float(ks[np.argmax(gc)]) if gc.max() > 0 else None), (float(ks[np.argmax(gp)]) if gp.max() > 0 else None)
+def calcular_gex(tk, ahora):
+ p = descargar(tk)
+ if p is None: return None
+ dd = p["data"]
+ spot, ops = num(dd["current_price"]), dd["options"]
+ if spot is None or spot <= 0 or not ops:
+  log(f"Datos de Cboe inválidos para {tk}.")
   return None
- maximo, minimo = _num(payload["data"].get("high")), _num(payload["data"].get("low"))
- if maximo is not None and maximo <= 0: maximo = None
- if minimo is not None and minimo <= 0: minimo = None
- if maximo is not None and minimo is not None and minimo > maximo: maximo = minimo = None
- ahora = ahora if ahora is not None else pd.Timestamp.now(tz=NYSE_TZ)
+ mx, mn = [x if x is not None and x > 0 else None for x in (num(dd.get("high")), num(dd.get("low")))]
+ if mx is not None and mn is not None and mn > mx: mx = mn = None
  hoy = ahora.date()
- _, abre, cierra = horario_hoy(ahora)
- ts_dato = hora_dato(payload)
- raices = CBOE_ROOTS.get(ticker, {ticker})
- exp_cache, parsed = {}, []
- for opt in options:
-  m = OCC_REGEX.match(str(opt.get("option", "")))
-  if not m or m.group("root") not in raices: continue
+ _, abre, cierra = horario(ahora)
+ ts = hora_dato(p)
+ P, cache = [], {}
+ for o in ops:
+  m = OCC.match(str(o.get("option", "")))
+  if not m or m.group("root") not in ROOTS.get(tk, {tk}): continue
   try: exp = datetime.strptime(m.group("date"), "%y%m%d").date()
   except ValueError: continue
   if exp < hoy: continue
-  if exp not in exp_cache: exp_cache[exp] = max(0, _dias_habiles(hoy, exp) - 1)
-  iv, oi = _num(opt.get("iv")), _num(opt.get("open_interest"))
+  if exp not in cache: cache[exp] = max(0, dias_hab(hoy, exp) - 1)
+  iv, oi = num(o.get("iv")), num(o.get("open_interest"))
   if iv is None or oi is None or not (0 < iv <= IV_MAX) or oi <= 0: continue
-  g, d = _num(opt.get("gamma")), _num(opt.get("delta"))
-  b, a = _num(opt.get("bid")), _num(opt.get("ask"))
-  parsed.append({"exp": exp, "root": m.group("root"), "dte": exp_cache[exp], "call": m.group("cp") == "C",
-     "strike": int(m.group("strike")) / 1000.0, "iv": iv, "oi": oi,
-     "g": np.nan if g is None else g, "d": np.nan if d is None else d,
-     "bid": np.nan if b is None else b, "ask": np.nan if a is None else a})
- if not parsed:
-  log(f"No hay contratos válidos para {ticker}.")
+  P.append((exp, m.group("root"), cache[exp], m.group("cp") == "C", int(m.group("strike")) / 1000.0, iv, oi) + tuple(np.nan if x is None else x for x in (num(o.get(k)) for k in ("gamma", "delta", "bid", "ask"))))
+ if not P:
+  log(f"No hay contratos válidos para {tk}.")
   return None
- dtes = sorted({p["dte"] for p in parsed})
- elegidos = [x for x in dtes if x <= target_dte] or [min(dtes, key=lambda x: (abs(x - target_dte), x))]
- sel = [p for p in parsed if p["dte"] in elegidos]
- if not any(p["call"] for p in sel) or all(p["call"] for p in sel):
-  log(f"Datos incoherentes (calls/puts) para {ticker}.")
+ dtes = sorted({x[2] for x in P})
+ el = [x for x in dtes if x <= TDTE] or [min(dtes, key=lambda x: (abs(x - TDTE), x))]
+ sel = [x for x in P if x[2] in el]
+ if not any(x[3] for x in sel) or all(x[3] for x in sel):
+  log(f"Datos incoherentes (calls/puts) para {tk}.")
   return None
- d0, d1 = min(p["dte"] for p in sel), max(p["dte"] for p in sel)
- rango_dte = f"{d0}" if d0 == d1 else f"{d0}-{d1}"
- K = np.array([p["strike"] for p in sel])
- IV = np.array([p["iv"] for p in sel])
- OI = np.array([p["oi"] for p in sel])
- SG = np.array([1.0 if p["call"] else -1.0 for p in sel])
- DTE = np.array([p["dte"] for p in sel])
- GV = np.array([p["g"] for p in sel])
- DV = np.array([p["d"] for p in sel])
- BID = np.array([p["bid"] for p in sel])
- ASK = np.array([p["ask"] for p in sel])
- grps = sorted({(p["exp"].toordinal(), p["root"]) for p in sel})
- gid = {g: i for i, g in enumerate(grps)}
- GRP = np.array([gid[(p["exp"].toordinal(), p["root"])] for p in sel])
- s_ref = subyacente_implicito(spot, K, GRP, SG, BID, ASK)
+ d0, d1 = min(x[2] for x in sel), max(x[2] for x in sel)
+ rd = f"{d0}" if d0 == d1 else f"{d0}-{d1}"
+ A = lambda i: np.array([x[i] for x in sel])
+ K, IV, OI, DTE, GV, DV, BID, ASK = A(4), A(5), A(6), A(2), A(7), A(8), A(9), A(10)
+ SG = np.where(A(3), 1.0, -1.0)
+ gid = {g: i for i, g in enumerate(sorted({(x[0].toordinal(), x[1]) for x in sel}))}
+ GRP = np.array([gid[(x[0].toordinal(), x[1])] for x in sel])
+ s_ref = sub_impl(spot, K, GRP, SG, BID, ASK)
  if s_ref is None or not np.isfinite(s_ref) or abs(s_ref / spot - 1) > 0.05: s_ref = spot
  IVU = iv_otm(K, GRP, SG, IV, s_ref)
  iv_s = iv_spot(K, DTE, IVU, s_ref)
- T_map = {}
+ TM = {}
  for gi in np.unique(GRP):
   mk = GRP == gi
   t = calibrar_t(s_ref, IVU[mk], GV[mk], DV[mk], SG[mk] > 0)
-  T_map[gi] = t if (t is not None and 1e-6 < t < 0.1) else max(int(DTE[mk][0]), 0.5) / 252.0
- S_ = IVU * np.sqrt(np.array([T_map[gi] for gi in GRP]))
+  TM[gi] = t if (t is not None and 1e-6 < t < 0.1) else max(int(DTE[mk][0]), 0.5) / 252.0
+ S_ = IVU * np.sqrt(np.array([TM[g] for g in GRP]))
  if not (np.isfinite(S_).all() and (S_ > 0).all()):
-  log(f"Datos corruptos (IV/T) en {ticker}.")
+  log(f"Datos corruptos (IV/T) en {tk}.")
   return None
- def gamma_modelo(precio):
-  p = np.asarray(precio, dtype=float)
-  d1n = np.log(p[:, None] / K[None, :]) / S_[None, :] + 0.5 * S_[None, :]
-  return _phi(d1n) / (p[:, None] * S_[None, :])
- def curva(precios):
-  p = np.asarray(precios, dtype=float)
-  return (gamma_modelo(p) * (OI * SG * MULT_CONTRATO)[None, :]).sum(axis=1) * p ** 2 * PCT_MOV
- gex_i = gamma_modelo([s_ref])[0] * OI * SG * (MULT_CONTRATO * s_ref ** 2 * PCT_MOV)
- net_gex = float(gex_i.sum())
+ def gm(pr):
+  q = np.asarray(pr, dtype=float)
+  return phi(np.log(q[:, None] / K[None, :]) / S_[None, :] + 0.5 * S_[None, :]) / (q[:, None] * S_[None, :])
+ def curva(pr):
+  q = np.asarray(pr, dtype=float)
+  return (gm(q) * (OI * SG * MULT)[None, :]).sum(axis=1) * q ** 2 * PCT
+ gi_ = gm([s_ref])[0] * OI * SG * (MULT * s_ref ** 2 * PCT)
  ks = np.unique(K)
- idx_k = np.searchsorted(ks, K)
- es_c = SG > 0
- gc, gneg = np.zeros(len(ks)), np.zeros(len(ks))
- np.add.at(gc, idx_k[es_c], gex_i[es_c])
- np.add.at(gneg, idx_k[~es_c], gex_i[~es_c])
- gp = -gneg
- cw, pw = _resolver_muros(ks, gc, gp)
- net_cw = float(gc[int(np.searchsorted(ks, cw))] - gp[int(np.searchsorted(ks, cw))]) if cw is not None else None
- net_pw = float(gc[int(np.searchsorted(ks, pw))] - gp[int(np.searchsorted(ks, pw))]) if pw is not None else None
+ ik, ec = np.searchsorted(ks, K), SG > 0
+ gc, gn = np.zeros(len(ks)), np.zeros(len(ks))
+ np.add.at(gc, ik[ec], gi_[ec])
+ np.add.at(gn, ik[~ec], gi_[~ec])
+ gp = -gn
+ cw, pw = muros(ks, gc, gp)
+ nt = lambda i: float(gc[i] - gp[i])
  flip = None
  if len(ks) > 1:
   v = curva(ks)
-  a, b = v[:-1], v[1:]
-  raices = []
+  a, b, rs = v[:-1], v[1:], []
   for i in np.where(((a < 0) & (b >= 0)) | ((a > 0) & (b <= 0)))[0]:
    lo, hi, flo = ks[i], ks[i + 1], v[i]
    for _ in range(60):
     mid = 0.5 * (lo + hi)
-    fm = curva([mid])[0]
-    if fm == 0:
+    f_ = curva([mid])[0]
+    if f_ == 0:
      lo = hi = mid
      break
-    if fm * flo > 0: lo, flo = mid, fm
+    if f_ * flo > 0: lo, flo = mid, f_
     else: hi = mid
-   raices.append(0.5 * (lo + hi))
-  if raices: flip = float(min(raices, key=lambda x: abs(x - spot)))
- net_flip = float(gc[int(np.argmin(np.abs(ks - flip)))] - gp[int(np.argmin(np.abs(ks - flip)))]) if flip is not None else None
- retraso = (pd.Timestamp(ahora).tz_convert(NYSE_TZ) - ts_dato).total_seconds() / 60 if ts_dato is not None else None
- fresco = retraso is not None and retraso <= DATO_MAX_RETRASO_MIN and (abre is None or ts_dato >= abre)
- amp = amplitud(spot, iv_s, pd.Timestamp(ahora), abre, cierra) if (fresco or (abre is not None and ahora < abre)) else None
- d = payload["data"]
- prev = _num(d.get("prev_day_close"))
+   rs.append(0.5 * (lo + hi))
+  if rs: flip = float(min(rs, key=lambda x: abs(x - spot)))
+ ret = (ahora - ts).total_seconds() / 60 if ts is not None else None
+ fresco = ret is not None and ret <= RMAX and (abre is None or ts >= abre)
+ pre = abre is not None and ahora < abre
+ amp = amplitud(spot, iv_s, ahora, abre, cierra) if (fresco or pre) else None
+ prev = num(dd.get("prev_day_close"))
  if prev is None or prev <= 0:
-  ch = _num(d.get("price_change"))
-  prev = spot - ch if ch is not None else None
-  if prev is None:
-   pc = _num(d.get("price_change_percent"))
-   prev = spot / (1 + pc / 100.0) if (pc is not None and pc > -100) else None
- zc = desde_cierre(spot, prev, iv_s) if fresco else None
- return {"ticker": ticker, "dte": rango_dte, "spot": spot, "iv_spot": iv_s, "maximo": maximo, "minimo": minimo,
-   "call_wall": cw, "put_wall": pw, "net_cw": net_cw, "net_pw": net_pw, "flip": flip, "net_flip": net_flip,
-   "net_gex": net_gex, "retraso": retraso, "fresco": fresco, "amp": amp, "ts_dato": ts_dato, "zc": zc}
-def formatear_mensaje(resultados, ahora_ny, sin_datos=None, plan=False):
- sin_datos = sin_datos or []
- if not resultados and not sin_datos: return None
- fd = [r["ts_dato"] for r in resultados if r.get("ts_dato") is not None]
- if plan: lineas = ["<b>GEX Monitor v18.3 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
- else: lineas = ["<b>GEX Monitor v18.3</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
- hay_disputa = False
- for r in resultados:
-  amp = r.get("amp")
-  cw = f"${r['call_wall']:.2f}" if r["call_wall"] is not None else "N/A"
-  pw = f"${r['put_wall']:.2f}" if r["put_wall"] is not None else "N/A"
+  ch, pc = num(dd.get("price_change")), num(dd.get("price_change_percent"))
+  prev = spot - ch if ch is not None else (spot / (1 + pc / 100.0) if (pc is not None and pc > -100) else None)
+ zc = None
+ if fresco and prev is not None and iv_s is not None and prev > 0 and abs(spot / prev - 1) <= 0.5: zc = (spot - prev, (spot / prev - 1) * 100.0, (spot - prev) / (spot * iv_s / np.sqrt(252.0)))
+ ap = num(dd.get("open")) if not pre else None
+ if ap is not None and (ap <= 0 or abs(spot / ap - 1) > 0.5): ap = None
+ base = ap if ap is not None else spot
+ s1 = base * iv_s / np.sqrt(252.0) if iv_s is not None and iv_s > 0 else None
+ return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "cw": cw, "pw": pw, "ncw": nt(int(np.searchsorted(ks, cw))) if cw is not None else None, "npw": nt(int(np.searchsorted(ks, pw))) if pw is not None else None, "flip": flip, "nflip": nt(int(np.argmin(np.abs(ks - flip)))) if flip is not None else None, "net": float(gi_.sum()), "ret": ret, "fresco": fresco, "amp": amp, "ts": ts, "zc": zc, "ap": ap, "sd": (base, s1, (spot - base) / s1) if (s1 and np.isfinite(s1)) else None}
+def mensaje(res, ahora_ny, sin=None, plan=False):
+ sin = sin or []
+ if not res and not sin: return None
+ fd = [r["ts"] for r in res if r["ts"] is not None]
+ if plan: L = ["<b>GEX Monitor v18.4 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
+ else: L = ["<b>GEX Monitor v18.4</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
+ disp = False
+ for r in res:
+  cw = f"${r['cw']:.2f}" if r["cw"] is not None else "N/A"
+  pw = f"${r['pw']:.2f}" if r["pw"] is not None else "N/A"
   fl = f"${r['flip']:.2f}" if r["flip"] is not None else "N/A"
-  if r.get("net_flip") is not None: fl += f" ({_fm(r['net_flip'])})"
-  if r["net_cw"] is not None:
-   cw += f" ({_fm(r['net_cw'])})"
-   if r["net_cw"] < 0:
+  if r["nflip"] is not None: fl += f" ({fm(r['nflip'])})"
+  if r["ncw"] is not None:
+   cw += f" ({fm(r['ncw'])})"
+   if r["ncw"] < 0:
     cw += " ⚠️"
-    hay_disputa = True
-  if r["net_pw"] is not None:
-   pw += f" ({_fm(r['net_pw'])})"
-   if r["net_pw"] > 0:
+    disp = True
+  if r["npw"] is not None:
+   pw += f" ({fm(r['npw'])})"
+   if r["npw"] > 0:
     pw += " ⚠️"
-    hay_disputa = True
-  gamma_txt = "🟢 Gamma positivo" if r["net_gex"] > 0 else ("🔴 Gamma negativo" if r["net_gex"] < 0 else "⚪ Gamma neutro")
-  iv_txt = f" (IV: {r['iv_spot'] * 100:.1f}%)" if r.get("iv_spot") is not None else ""
-  niveles = [(r["call_wall"], 3, f"🟩 Call wall: {cw}"), (r["spot"], 2, f"🟧 Spot: ${r['spot']:.2f}{iv_txt}"),
-    (r["flip"], 1, f"🟦 Flip: {fl}"), (r["put_wall"], 0, f"🟥 Put wall: {pw}")]
-  niveles.sort(key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
-  mm_txt = f"Máx/Mín día: ${r['maximo']:.2f} - ${r['minimo']:.2f}\n" if (r.get("maximo") is not None and r.get("minimo") is not None) else ""
-  bloque = ("--------------------\n" f"<b>Ticker: {r['ticker']}</b>\nDTE: {r['dte']}\n{mm_txt}\n"
-    f"Net GEX:\n{_fm(r['net_gex'])}\n{gamma_txt}\n\n" + "\n".join(x[2] for x in niveles) + "\n")
-  if amp: bloque += f"📏 Rango {'diario' if plan else 'hasta cierre'}: ±${amp['sig_rest']:.2f} ({amp['pct']:+.2f}%)\n"
-  zc = r.get("zc")
-  if zc: bloque += f"📍 Desde cierre ant.: {_sd(zc['dif'])} ({zc['pct']:+.2f}%) · {zc['z']:+.1f}σ{' ⚠️ cola' if abs(zc['z']) >= Z_COLA else ''}\n"
-  if not r["fresco"] and not plan:
-   ret = _txt_retraso(r["retraso"]) if r["retraso"] is not None else "?"
-   bloque += f"⚠️ Dato no actualizado (retraso {ret})\n"
-  lineas.append(bloque)
- if sin_datos: lineas.append(f"⚠️ Sin datos actualizados: {', '.join(sin_datos)}\n")
- if hay_disputa: lineas.append("⚠️ Muro disputado: en ese strike domina el lado contrario.")
- return "\n".join(lineas).strip()
-def enviar_telegram(mensaje, reintentos=3):
+    disp = True
+  g = "🟢 Gamma positivo" if r["net"] > 0 else ("🔴 Gamma negativo" if r["net"] < 0 else "⚪ Gamma neutro")
+  ivt = f" (IV: {r['iv'] * 100:.1f}%)" if r["iv"] is not None else ""
+  nv = sorted([(r["cw"], 3, f"🟩 Call wall: {cw}"), (r["spot"], 2, f"🟧 Spot: ${r['spot']:.2f}{ivt}"), (r["flip"], 1, f"🟦 Flip: {fl}"), (r["pw"], 0, f"🟥 Put wall: {pw}")], key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
+  mm = f"Máx/Mín día: ${r['mx']:.2f} - ${r['mn']:.2f}\n" if (r["mx"] is not None and r["mn"] is not None) else ""
+  b = "--------------------\n" f"<b>Ticker: {r['t']}</b>\nDTE: {r['dte']}\n{mm}\nNet GEX:\n{fm(r['net'])}\n{g}\n\n" + "\n".join(x[2] for x in nv) + "\n"
+  if r["amp"]: b += f"📏 Rango {'diario' if plan else 'hasta cierre'}: ±${r['amp']:.2f} ({r['amp'] / r['spot'] * 100.0:+.2f}%)\n"
+  z = r["zc"]
+  if z: b += f"📍 Desde cierre ant.: {sd(z[0])} ({z[1]:+.2f}%) · {z[2]:+.1f}σ{' ⚠️ cola' if abs(z[2]) >= ZC else ''}\n"
+  if r["sd"]:
+   base, s1, zz = r["sd"]
+   b += f"SD IV ({'apertura' if r['ap'] is not None else 'spot'} ${base:.2f}):\n"
+   for n in (1, 2, 3): b += f"{n}SD: ±${n * s1:.2f} (±{n * s1 / base * 100.0:.2f}%) | ${base - n * s1:.2f} / ${base + n * s1:.2f}\n"
+   if r["ap"] is not None: b += f"📍 Desde apertura: {sd(r['spot'] - r['ap'])} ({(r['spot'] / r['ap'] - 1) * 100.0:+.2f}%) · {zz:+.1f}σ{' ⚠️ cola' if abs(zz) >= ZC else ''}\n"
+  if not r["fresco"] and not plan: b += f"⚠️ Dato no actualizado (retraso {txt(r['ret']) if r['ret'] is not None else '?'})\n"
+  L.append(b)
+ if sin: L.append(f"⚠️ Sin datos actualizados: {', '.join(sin)}\n")
+ if disp: L.append("⚠️ Muro disputado: en ese strike domina el lado contrario.")
+ return "\n".join(L).strip()
+def enviar(m):
  url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
- for parte in [mensaje[i:i + 4000] for i in range(0, len(mensaje), 4000)]:
-  for i in range(reintentos):
+ for parte in [m[i:i + 4000] for i in range(0, len(m), 4000)]:
+  for i in range(3):
    try:
-    r = requests.post(url, json={"chat_id": CHAT_ID, "text": parte, "parse_mode": "HTML", "disable_web_page_preview": True}, timeout=20)
-    r.raise_for_status()
+    requests.post(url, json={"chat_id": CHAT_ID, "text": parte, "parse_mode": "HTML", "disable_web_page_preview": True}, timeout=20).raise_for_status()
     break
    except requests.RequestException as e:
     log(f"Error Telegram (intento {i + 1}): {e}")
-    if i == reintentos - 1: return False
+    if i == 2: return False
     time.sleep(2 * (i + 1))
  return True
 def main():
  forzar = "--forzar" in sys.argv
- ahora_ny = pd.Timestamp.now(tz=NYSE_TZ)
- estado = estado_sesion(ahora_ny)
+ ahora = pd.Timestamp.now(tz=TZ)
+ estado = estado_sesion(ahora)
  plan = estado == "pre"
- if ENVIAR_SOLO_EN_SESION and estado not in ("sesion", "pre") and not forzar:
+ if SOLO_SESION and estado not in ("sesion", "pre") and not forzar:
   log(f"Sesión NY en estado '{estado}'. Se omite envío.")
   return
- resultados, sin_datos = [], []
- for idx, t in enumerate(TICKERS):
-  res = calcular_gex(t, TARGET_DTE, ahora=ahora_ny)
-  if res is None: sin_datos.append(t)
-  else: resultados.append(res)
-  if idx < len(TICKERS) - 1: time.sleep(1.5)
- if not resultados:
+ res, sin = [], []
+ for i, t in enumerate(TICKERS):
+  r = calcular_gex(t, ahora)
+  if r is None: sin.append(t)
+  else: res.append(r)
+  if i < len(TICKERS) - 1: time.sleep(1.5)
+ if not res:
   log("Sin resultados válidos de Cboe.")
   sys.exit(1)
  if not forzar and not plan:
-  frescos = [r for r in resultados if r["fresco"]]
-  sin_datos += [r["ticker"] for r in resultados if not r["fresco"]]
-  if not frescos:
+  fr = [r for r in res if r["fresco"]]
+  sin += [r["t"] for r in res if not r["fresco"]]
+  if not fr:
    log("Datos de Cboe no actualizados. Se omite envío.")
    return
-  resultados = frescos
- if sin_datos: log(f"Sin datos actualizados para: {', '.join(sin_datos)}")
- mensaje = formatear_mensaje(resultados, ahora_ny, sin_datos, plan)
- if mensaje and enviar_telegram(mensaje): log(f"Reporte enviado a {CHAT_ID} ({len(resultados)} tickers).")
+  res = fr
+ if sin: log(f"Sin datos actualizados para: {', '.join(sin)}")
+ m = mensaje(res, ahora, sin, plan)
+ if m and enviar(m): log(f"Reporte enviado a {CHAT_ID} ({len(res)} tickers).")
  else:
   log("No se pudo enviar el reporte a Telegram.")
   sys.exit(1)
