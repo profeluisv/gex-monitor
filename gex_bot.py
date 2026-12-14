@@ -1,4 +1,3 @@
-
 # GEX MONITOR v18.4 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
