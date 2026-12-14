@@ -1,4 +1,4 @@
-# GEX MONITOR v18.4 - GitHub Actions + Telegram
+# GEX MONITOR v18.5 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -264,8 +264,8 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
- if plan: L = ["<b>GEX Monitor v18.4 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
- else: L = ["<b>GEX Monitor v18.4</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
+ if plan: L = ["<b>GEX Monitor v18.5 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
+ else: L = ["<b>GEX Monitor v18.5</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
  disp = False
  for r in res:
   cw = f"${r['cw']:.2f}" if r["cw"] is not None else "N/A"
@@ -287,14 +287,9 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   nv = sorted([(r["cw"], 3, f"🟩 Call wall: {cw}"), (r["spot"], 2, f"🟧 Spot: ${r['spot']:.2f}{ivt}"), (r["flip"], 1, f"🟦 Flip: {fl}"), (r["pw"], 0, f"🟥 Put wall: {pw}")], key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
   mm = f"Máx/Mín día: ${r['mx']:.2f} - ${r['mn']:.2f}\n" if (r["mx"] is not None and r["mn"] is not None) else ""
   b = "--------------------\n" f"<b>Ticker: {r['t']}</b>\nDTE: {r['dte']}\n{mm}\nNet GEX:\n{fm(r['net'])}\n{g}\n\n" + "\n".join(x[2] for x in nv) + "\n"
-  e = ""
-  if r["amp"]: e += f"📏 Rango {'diario' if plan else 'hasta cierre'}: ±${r['amp']:.2f} ({r['amp'] / r['spot'] * 100.0:+.2f}%)\n"
-  z = r["zc"]
-  if z: e += f"📍 Desde cierre ant.: {sd(z[0])} ({z[1]:+.2f}%) · {z[2]:+.1f}σ{' ⚠️ cola' if abs(z[2]) >= ZC else ''}\n"
-  if e: b += "\n" + e
   if r["sd"]:
    base, s1, zz = r["sd"]
-   b += f"\nSD IV ({'apertura' if r['ap'] is not None else 'spot'} ${base:.2f}):\n"
+   b += f"\n{'Apertura' if r['ap'] is not None else 'Spot base'}: ${base:.2f}\n"
    for n in (1, 2, 3): b += f"{n}SD: ±${n * s1:.2f} (±{n * s1 / base * 100.0:.2f}%) | ${base - n * s1:.2f} / ${base + n * s1:.2f}\n"
    if r["ap"] is not None: b += f"\n📍 Desde apertura: {sd(r['spot'] - r['ap'])} ({(r['spot'] / r['ap'] - 1) * 100.0:+.2f}%) · {zz:+.1f}σ{' ⚠️ cola' if abs(zz) >= ZC else ''}\n"
   if not r["fresco"] and not plan: b += f"⚠️ Dato no actualizado (retraso {txt(r['ret']) if r['ret'] is not None else '?'})\n"
