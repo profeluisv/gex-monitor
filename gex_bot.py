@@ -259,7 +259,7 @@ def calcular_gex(tk, ahora):
  if ap is not None and (ap <= 0 or abs(spot / ap - 1) > 0.5): ap = None
  base = ap if ap is not None else spot
  s1 = base * iv_s / np.sqrt(252.0) if iv_s is not None and iv_s > 0 else None
- return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "cw": cw, "pw": pw, "ncw": nt(int(np.searchsorted(ks, cw))) if cw is not None else None, "npw": nt(int(np.searchsorted(ks, pw))) if pw is not None else None, "flip": flip, "nflip": nt(int(np.argmin(np.abs(ks - flip)))) if flip is not None else None, "net": float(gi_.sum()), "ret": ret, "fresco": fresco, "amp": amp, "ts": ts, "zc": zc, "ap": ap, "sd": (base, s1, (spot - base) / s1) if (s1 and np.isfinite(s1)) else None}
+ return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "cw": cw, "pw": pw, "ncw": nt(int(np.searchsorted(ks, cw))) if cw is not None else None, "npw": nt(int(np.searchsorted(ks, pw))) if pw is not None else None, "flip": flip, "net": float(gi_.sum()), "ret": ret, "fresco": fresco, "amp": amp, "ts": ts, "zc": zc, "ap": ap, "sd": (base, s1, (spot - base) / s1) if (s1 and np.isfinite(s1)) else None}
 def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
@@ -271,7 +271,6 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   cw = f"${r['cw']:.2f}" if r["cw"] is not None else "N/A"
   pw = f"${r['pw']:.2f}" if r["pw"] is not None else "N/A"
   fl = f"${r['flip']:.2f}" if r["flip"] is not None else "N/A"
-  if r["nflip"] is not None: fl += f" ({fm(r['nflip'])})"
   if r["ncw"] is not None:
    cw += f" ({fm(r['ncw'])})"
    if r["ncw"] < 0:
