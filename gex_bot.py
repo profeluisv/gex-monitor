@@ -1,4 +1,4 @@
-# GEX MONITOR v18.5 - GitHub Actions + Telegram
+# GEX MONITOR v18.6 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
