@@ -1,4 +1,4 @@
-# GEX MONITOR v18.8 - GitHub Actions + Telegram
+# GEX MONITOR v18.9 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -182,9 +182,10 @@ def calcular_gex(tk, ahora):
   except ValueError: continue
   if exp < hoy: continue
   if exp not in cache: cache[exp] = max(0, dias_hab(hoy, exp) - 1)
-  iv, oi = num(o.get("iv")), num(o.get("open_interest"))
-  if iv is None or oi is None or not (0 < iv <= IV_MAX) or oi <= 0: continue
-  P.append((exp, m.group("root"), cache[exp], m.group("cp") == "C", int(m.group("strike")) / 1000.0, iv, oi) + tuple(np.nan if x is None else x for x in (num(o.get(k)) for k in ("gamma", "delta", "bid", "ask"))))
+  iv = num(o.get("iv"))
+  oi, vol = max(0.0, num(o.get("open_interest")) or 0.0), max(0.0, num(o.get("volume")) or 0.0)
+  if iv is None or not (0 < iv <= IV_MAX) or (oi <= 0 and vol <= 0): continue
+  P.append((exp, m.group("root"), cache[exp], m.group("cp") == "C", int(m.group("strike")) / 1000.0, iv, oi) + tuple(np.nan if x is None else x for x in (num(o.get(k)) for k in ("gamma", "delta", "bid", "ask"))) + (vol,))
  if not P:
   log(f"No hay contratos válidos para {tk}.")
   return None
@@ -197,7 +198,7 @@ def calcular_gex(tk, ahora):
  d0, d1 = min(x[2] for x in sel), max(x[2] for x in sel)
  rd = f"{d0}" if d0 == d1 else f"{d0}-{d1}"
  A = lambda i: np.array([x[i] for x in sel])
- K, IV, OI, DTE, GV, DV, BID, ASK = A(4), A(5), A(6), A(2), A(7), A(8), A(9), A(10)
+ K, IV, OI, DTE, GV, DV, BID, ASK, VOL = A(4), A(5), A(6), A(2), A(7), A(8), A(9), A(10), A(11)
  SG = np.where(A(3), 1.0, -1.0)
  gid = {g: i for i, g in enumerate(sorted({(x[0].toordinal(), x[1]) for x in sel}))}
  GRP = np.array([gid[(x[0].toordinal(), x[1])] for x in sel])
@@ -220,15 +221,22 @@ def calcular_gex(tk, ahora):
  def curva(pr):
   q = np.asarray(pr, dtype=float)
   return (gm(q) * (OI * SG * MULT)[None, :]).sum(axis=1) * q ** 2 * PCT
- gi_ = gm([s_ref])[0] * OI * SG * (MULT * s_ref ** 2 * PCT)
+ gm0 = gm([s_ref])[0] * (MULT * s_ref ** 2 * PCT)
+ gi_, gv_ = gm0 * OI * SG, gm0 * VOL * SG
  ks = np.unique(K)
  ik, ec = np.searchsorted(ks, K), SG > 0
- gc, gn = np.zeros(len(ks)), np.zeros(len(ks))
+ gc, gn, gvn = np.zeros(len(ks)), np.zeros(len(ks)), np.zeros(len(ks))
  np.add.at(gc, ik[ec], gi_[ec])
  np.add.at(gn, ik[~ec], gi_[~ec])
+ np.add.at(gvn, ik, gv_)
  gp = -gn
  cw, pw = muros(ks, gc, gp)
  nt = lambda i: float(gc[i] - gp[i])
+ ncw = nt(int(np.searchsorted(ks, cw))) if cw is not None else None
+ npw = nt(int(np.searchsorted(ks, pw))) if pw is not None else None
+ gn_ = gc - gp
+ pools = [(float(ks[i]), float(gn_[i])) for i in np.argsort(np.abs(gn_))[::-1][:3] if abs(gn_[i]) > 0]
+ vpools = [(float(ks[i]), float(gvn[i])) for i in np.argsort(np.abs(gvn))[::-1][:3] if abs(gvn[i]) > 0]
  flip = None
  if len(ks) > 1:
   v = curva(ks)
@@ -262,15 +270,21 @@ def calcular_gex(tk, ahora):
  sen = ""
  if fresco and ap is not None and s1 and np.isfinite(s1) and abre is not None and ahora < cierra and cw is not None and pw is not None:
   up, dn, nt_ = ap + 0.5 * s1, ap - 0.5 * s1, float(gi_.sum())
-  if spot >= up and spot >= cw: sen = "SHORT · Rebote (GEX+)" if nt_ > 0 else ("LONG · Ruptura (GEX-)" if nt_ < 0 else "")
-  elif spot <= dn and spot <= pw: sen = "LONG · Rebote (GEX+)" if nt_ > 0 else ("SHORT · Ruptura (GEX-)" if nt_ < 0 else "")
- return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "cw": cw, "pw": pw, "ncw": nt(int(np.searchsorted(ks, cw))) if cw is not None else None, "npw": nt(int(np.searchsorted(ks, pw))) if pw is not None else None, "flip": flip, "net": float(gi_.sum()), "ret": ret, "fresco": fresco, "amp": amp, "ts": ts, "zc": zc, "ap": ap, "sd": (base, s1, (spot - base) / s1) if (s1 and np.isfinite(s1)) else None, "sen": sen}
+  gpos = nt_ > 0 and (flip is None or spot > flip)
+  gneg = nt_ < 0 or (flip is not None and spot < flip)
+  if spot >= up and spot >= cw:
+   if gpos and (ncw is None or ncw > 0): sen = "SHORT · Rebote (GEX+)"
+   elif gneg or (ncw is not None and ncw < 0): sen = "LONG · Ruptura (GEX-)"
+  elif spot <= dn and spot <= pw:
+   if gpos and (npw is None or npw < 0): sen = "LONG · Rebote (GEX+)"
+   elif gneg: sen = "SHORT · Ruptura (GEX-)"
+ return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "cw": cw, "pw": pw, "ncw": ncw, "npw": npw, "pools": pools, "vpools": vpools, "flip": flip, "net": float(gi_.sum()), "ret": ret, "fresco": fresco, "amp": amp, "ts": ts, "zc": zc, "ap": ap, "sd": (base, s1, (spot - base) / s1) if (s1 and np.isfinite(s1)) else None, "sen": sen}
 def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
- if plan: L = ["<b>GEX Monitor v18.8 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
- else: L = ["<b>GEX Monitor v18.8</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
+ if plan: L = ["<b>GEX Monitor v18.9 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
+ else: L = ["<b>GEX Monitor v18.9</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
  disp = False
  for r in res:
   cw = f"${r['cw']:.2f}" if r["cw"] is not None else "N/A"
@@ -291,6 +305,8 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   nv = sorted([(r["cw"], 3, f"🟩 Call wall: {cw}"), (r["spot"], 2, f"🟧 Spot: ${r['spot']:.2f}{ivt}"), (r["flip"], 1, f"🟦 Flip: {fl}"), (r["pw"], 0, f"🟥 Put wall: {pw}")], key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
   mm = f"Mín/Máx hoy: ${r['mn']:.2f} / ${r['mx']:.2f} ({(r['mx'] / r['mn'] - 1) * 100:.2f}%)\n" if (r["mx"] is not None and r["mn"] is not None) else ""
   b = "--------------------\n" f"<b>Ticker: {r['t']}</b>\nDTE: {r['dte']}\n{mm}\nNet GEX:\n{fm(r['net'])}\n{g}\n\n" + "\n".join(x[2] for x in nv) + "\n"
+  if r["pools"]: b += "\n🧲 Pools OI: " + " | ".join(f"${k:.2f} ({fm(v)})" for k, v in r["pools"]) + "\n"
+  if r["vpools"]: b += "🔥 Flujo hoy: " + " | ".join(f"${k:.2f} ({fm(v)})" for k, v in r["vpools"]) + "\n"
   if r["sd"]:
    base, s1, zz = r["sd"]
    b += f"\n{'Apertura' if r['ap'] is not None else 'Spot base'}: ${base:.2f}\n"
