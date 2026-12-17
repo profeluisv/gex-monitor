@@ -262,8 +262,8 @@ def calcular_gex(tk, ahora):
  sen = ""
  if fresco and ap is not None and s1 and np.isfinite(s1) and abre is not None and ahora < cierra and cw is not None and pw is not None:
   up, dn, nt_ = ap + 0.5 * s1, ap - 0.5 * s1, float(gi_.sum())
-  if spot >= up >= cw: sen = "SHORT · Rebote (GEX+)" if nt_ > 0 else ("LONG · Ruptura (GEX-)" if nt_ < 0 else "")
-  elif spot <= dn <= pw: sen = "LONG · Rebote (GEX+)" if nt_ > 0 else ("SHORT · Ruptura (GEX-)" if nt_ < 0 else "")
+  if spot >= up and spot >= cw: sen = "SHORT · Rebote (GEX+)" if nt_ > 0 else ("LONG · Ruptura (GEX-)" if nt_ < 0 else "")
+  elif spot <= dn and spot <= pw: sen = "LONG · Rebote (GEX+)" if nt_ > 0 else ("SHORT · Ruptura (GEX-)" if nt_ < 0 else "")
  return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "cw": cw, "pw": pw, "ncw": nt(int(np.searchsorted(ks, cw))) if cw is not None else None, "npw": nt(int(np.searchsorted(ks, pw))) if pw is not None else None, "flip": flip, "net": float(gi_.sum()), "ret": ret, "fresco": fresco, "amp": amp, "ts": ts, "zc": zc, "ap": ap, "sd": (base, s1, (spot - base) / s1) if (s1 and np.isfinite(s1)) else None, "sen": sen}
 def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
