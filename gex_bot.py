@@ -10,7 +10,7 @@ TOKEN = "8624586813:AAE3Vvh-ic3WIddMJI-b4X2QF6Ii8AP2VD4"
 CHAT_ID = "@gex_monitor"
 SOLO_SESION = True
 TZ = "America/New_York"
-MULT, PCT, RMAX, IV_MAX, ZC = 100, 0.01, 45, 3.0, 2.0
+MULT, PCT, RMAX, IV_MAX, ZC, TMIN = 100, 0.01, 45, 3.0, 2.0, 1.0 / (252.0 * 6.5)
 SYM = {"SPX": "_SPX", "NDX": "_NDX"}
 ROOTS = {"SPX": {"SPX", "SPXW"}, "NDX": {"NDX", "NDXP"}}
 OCC = re.compile(r"^(?P<root>[A-Z]{1,6}\d?)(?P<date>\d{6})(?P<cp>[CP])(?P<strike>\d{8})$")
@@ -210,7 +210,7 @@ def calcular_gex(tk, ahora):
  for gi in np.unique(GRP):
   mk = GRP == gi
   t = calibrar_t(s_ref, IVU[mk], GV[mk], DV[mk], SG[mk] > 0)
-  TM[gi] = t if (t is not None and 1e-6 < t < 0.1) else max(int(DTE[mk][0]), 0.5) / 252.0
+  TM[gi] = max(t, TMIN) if (t is not None and 1e-6 < t < 0.1) else max(int(DTE[mk][0]), 0.5) / 252.0
  S_ = IVU * np.sqrt(np.array([TM[g] for g in GRP]))
  if not (np.isfinite(S_).all() and (S_ > 0).all()):
   log(f"Datos corruptos (IV/T) en {tk}.")
@@ -237,7 +237,7 @@ def calcular_gex(tk, ahora):
  gn_ = gc - gp
  i0 = int(np.argmax(np.abs(gn_))) if len(gn_) else None
  pools = [(float(ks[i0]), float(gn_[i0]))] if (i0 is not None and abs(gn_[i0]) > 0) else []
- vpools = [(float(ks[i]), float(gvn[i])) for i in np.argsort(np.abs(gvn))[::-1][:2] if abs(gvn[i]) > 0]
+ vpools = [(float(ks[i]), float(gvn[i])) for i in np.argsort(np.abs(gvn))[::-1][:1] if abs(gvn[i]) > 0]
  flip = None
  if len(ks) > 1:
   v = curva(ks)
@@ -286,7 +286,7 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  fd = [r["ts"] for r in res if r["ts"] is not None]
  if plan: L = ["<b>GEX Monitor v18.9 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
  else: L = ["<b>GEX Monitor v18.9</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
- disp, fk = False, lambda k, v: f"${k:g}{'C' if v > 0 else 'P'}"
+ disp, fk = False, lambda k, v: f"${k:g}{'C' if v > 0 else 'P'} ({fm(v)})"
  for r in res:
   cw = f"${r['cw']:.2f}" if r["cw"] is not None else "N/A"
   pw = f"${r['pw']:.2f}" if r["pw"] is not None else "N/A"
@@ -306,7 +306,7 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   nv = sorted([(r["cw"], 3, f"🟩 Call wall: {cw}"), (r["spot"], 2, f"🟧 Spot: ${r['spot']:.2f}{ivt}"), (r["flip"], 1, f"🟦 Flip: {fl}"), (r["pw"], 0, f"🟥 Put wall: {pw}")], key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
   mm = f"Mín/Máx hoy: ${r['mn']:.2f} / ${r['mx']:.2f} ({(r['mx'] / r['mn'] - 1) * 100:.2f}%)\n" if (r["mx"] is not None and r["mn"] is not None) else ""
   b = "--------------------\n" f"<b>Ticker: {r['t']}</b>\nDTE: {r['dte']}\n{mm}\nNet GEX:\n{fm(r['net'])}\n{g}\n\n" + "\n".join(x[2] for x in nv) + "\n"
-  pt = (["🧲 OI: " + fk(*r["pools"][0])] if r["pools"] else []) + (["🔥 Volumen: " + " / ".join(fk(k, v) for k, v in r["vpools"])] if r["vpools"] else [])
+  pt = (["🧲 OI: " + fk(*r["pools"][0])] if r["pools"] else []) + (["🔥 Volumen: " + fk(*r["vpools"][0])] if r["vpools"] else [])
   if pt: b += "\n" + "\n".join(pt) + "\n"
   if r["sd"]:
    base, s1, zz = r["sd"]
