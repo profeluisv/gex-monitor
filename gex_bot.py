@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from statistics import NormalDist
 import numpy as np, pandas as pd, requests
 from curl_cffi import requests as cf
-TICKERS = ["SPX", "NDX", "SPY", "QQQ", "IWM", "TLT", "GLD", "IBIT"]
+TICKERS = ["SPX", "NDX", "SPY", "QQQ", "IWM", "GLD", "IBIT"]
 TDTE = 1
 TOKEN = "8624586813:AAE3Vvh-ic3WIddMJI-b4X2QF6Ii8AP2VD4"
 CHAT_ID = "@gex_monitor"
