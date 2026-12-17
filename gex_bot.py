@@ -1,4 +1,4 @@
-# GEX MONITOR v18.6 - GitHub Actions + Telegram
+# GEX MONITOR v18.7 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -264,8 +264,8 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
- if plan: L = ["<b>GEX Monitor v18.6 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
- else: L = ["<b>GEX Monitor v18.6</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
+ if plan: L = ["<b>GEX Monitor v18.7 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
+ else: L = ["<b>GEX Monitor v18.7</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
  disp = False
  for r in res:
   cw = f"${r['cw']:.2f}" if r["cw"] is not None else "N/A"
@@ -289,7 +289,7 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   if r["sd"]:
    base, s1, zz = r["sd"]
    b += f"\n{'Apertura' if r['ap'] is not None else 'Spot base'}: ${base:.2f}\n"
-   for n in (1, 2, 3): b += f"{n}SD: ±${n * s1:.2f} (±{n * s1 / base * 100.0:.2f}%) | ${base - n * s1:.2f} / ${base + n * s1:.2f}\n"
+   for n in (0.5, 1, 2, 3): b += f"{n:g}SD: ±${n * s1:.2f} (±{n * s1 / base * 100.0:.2f}%) | ${base - n * s1:.2f} / ${base + n * s1:.2f}\n"
    if r["ap"] is not None: b += f"\n📍 Desde apertura: {sd(r['spot'] - r['ap'])} ({(r['spot'] / r['ap'] - 1) * 100.0:+.2f}%) · {zz:+.1f}σ{' ⚠️ cola' if abs(zz) >= ZC else ''}\n"
   if not r["fresco"] and not plan: b += f"⚠️ Dato no actualizado (retraso {txt(r['ret']) if r['ret'] is not None else '?'})\n"
   L.append(b)
