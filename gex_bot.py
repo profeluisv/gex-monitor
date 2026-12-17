@@ -286,7 +286,7 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  fd = [r["ts"] for r in res if r["ts"] is not None]
  if plan: L = ["<b>GEX Monitor v18.9 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
  else: L = ["<b>GEX Monitor v18.9</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
- disp, fk = False, lambda k, v: f"${k:g}{'+' if v > 0 else '-'}"
+ disp, fk = False, lambda k, v: f"${k:g}{'C' if v > 0 else 'P'}"
  for r in res:
   cw = f"${r['cw']:.2f}" if r["cw"] is not None else "N/A"
   pw = f"${r['pw']:.2f}" if r["pw"] is not None else "N/A"
@@ -306,8 +306,8 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   nv = sorted([(r["cw"], 3, f"🟩 Call wall: {cw}"), (r["spot"], 2, f"🟧 Spot: ${r['spot']:.2f}{ivt}"), (r["flip"], 1, f"🟦 Flip: {fl}"), (r["pw"], 0, f"🟥 Put wall: {pw}")], key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
   mm = f"Mín/Máx hoy: ${r['mn']:.2f} / ${r['mx']:.2f} ({(r['mx'] / r['mn'] - 1) * 100:.2f}%)\n" if (r["mx"] is not None and r["mn"] is not None) else ""
   b = "--------------------\n" f"<b>Ticker: {r['t']}</b>\nDTE: {r['dte']}\n{mm}\nNet GEX:\n{fm(r['net'])}\n{g}\n\n" + "\n".join(x[2] for x in nv) + "\n"
-  pt = (["🧲 " + fk(*r["pools"][0])] if r["pools"] else []) + (["🔥 " + "/".join(fk(k, v) for k, v in r["vpools"])] if r["vpools"] else [])
-  if pt: b += "\n" + " · ".join(pt) + "\n"
+  pt = (["🧲 OI: " + fk(*r["pools"][0])] if r["pools"] else []) + (["🔥 Volumen: " + " / ".join(fk(k, v) for k, v in r["vpools"])] if r["vpools"] else [])
+  if pt: b += "\n" + "\n".join(pt) + "\n"
   if r["sd"]:
    base, s1, zz = r["sd"]
    b += f"\n{'Apertura' if r['ap'] is not None else 'Spot base'}: ${base:.2f}\n"
