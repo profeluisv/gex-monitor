@@ -210,8 +210,10 @@ def calcular_gex(tk, ahora):
  for gi in np.unique(GRP):
   mk = GRP == gi
   t = calibrar_t(s_ref, IVU[mk], GV[mk], DV[mk], SG[mk] > 0)
-  TM[gi] = max(t, TMIN) if (t is not None and 1e-6 < t < 0.1) else max(int(DTE[mk][0]), 0.5) / 252.0
- S_ = IVU * np.sqrt(np.array([TM[g] for g in GRP]))
+  TM[gi] = t if (t is not None and 1e-6 < t < 0.1) else max(int(DTE[mk][0]), 0.5) / 252.0
+ T_arr = np.array([TM[g] for g in GRP])
+ S_ = IVU * np.sqrt(T_arr)
+ TV_ = IVU * np.sqrt(np.maximum(T_arr, TMIN))
  if not (np.isfinite(S_).all() and (S_ > 0).all()):
   log(f"Datos corruptos (IV/T) en {tk}.")
   return None
@@ -221,8 +223,8 @@ def calcular_gex(tk, ahora):
  def curva(pr):
   q = np.asarray(pr, dtype=float)
   return (gm(q) * (OI * SG * MULT)[None, :]).sum(axis=1) * q ** 2 * PCT
- gm0 = gm([s_ref])[0] * (MULT * s_ref ** 2 * PCT)
- gi_, gv_ = gm0 * OI * SG, gm0 * VOL * SG
+ gi_ = gm([s_ref])[0] * OI * SG * (MULT * s_ref ** 2 * PCT)
+ gv_ = phi(np.log(s_ref / K) / TV_ + 0.5 * TV_) / (s_ref * TV_) * (MULT * s_ref ** 2 * PCT) * VOL * SG
  ks = np.unique(K)
  ik, ec = np.searchsorted(ks, K), SG > 0
  gc, gn, gvn = np.zeros(len(ks)), np.zeros(len(ks)), np.zeros(len(ks))
@@ -320,8 +322,15 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  if disp: L.append("⚠️ Muro disputado: en ese strike domina el lado contrario.")
  return "\n".join(L).strip()
 def enviar(m):
- url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
- for parte in [m[i:i + 4000] for i in range(0, len(m), 4000)]:
+ url, partes, cur = f"https://api.telegram.org/bot{TOKEN}/sendMessage", [], ""
+ for blk in m.split("\n--------------------\n"):
+  cand = f"{cur}\n--------------------\n{blk}" if cur else blk
+  if len(cand) <= 4000: cur = cand
+  else:
+   if cur: partes.append(cur)
+   cur = blk
+ if cur: partes.append(cur)
+ for parte in partes:
   for i in range(3):
    try:
     requests.post(url, json={"chat_id": CHAT_ID, "text": parte, "parse_mode": "HTML", "disable_web_page_preview": True}, timeout=20).raise_for_status()
