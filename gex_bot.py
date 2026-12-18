@@ -1,4 +1,4 @@
-# GEX MONITOR v18.9 - GitHub Actions + Telegram
+# GEX MONITOR v19.0 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -282,15 +282,17 @@ def calcular_gex(tk, ahora):
  sen = ""
  if fresco and ap is not None and s1 and np.isfinite(s1) and abre is not None and ahora < cierra and cw is not None and pw is not None:
   up, dn, nt_ = ap + 0.5 * s1, ap - 0.5 * s1, float(gi_.sum())
-  if spot >= up and spot >= cw: sen = "SHORT · Rebote (GEX+)" if nt_ > 0 else ("LONG · Ruptura (GEX-)" if nt_ < 0 else "")
-  elif spot <= dn and spot <= pw: sen = "LONG · Rebote (GEX+)" if nt_ > 0 else ("SHORT · Ruptura (GEX-)" if nt_ < 0 else "")
+  niv = [x for x in (float(ks[i0]) if ok_oi else None, vk if vv != 0 else None) if x is not None]
+  hi, lo = max([cw] + niv), min([pw] + niv)
+  if spot >= up and spot >= hi: sen = "SHORT · Rebote (GEX+)" if nt_ > 0 else ("LONG · Ruptura (GEX-)" if nt_ < 0 else "")
+  elif spot <= dn and spot <= lo: sen = "LONG · Rebote (GEX+)" if nt_ > 0 else ("SHORT · Ruptura (GEX-)" if nt_ < 0 else "")
  return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "cw": cw, "pw": pw, "ncw": nt(int(np.searchsorted(ks, cw))) if cw is not None else None, "npw": nt(int(np.searchsorted(ks, pw))) if pw is not None else None, "flip": flip, "net": float(gi_.sum()), "ret": ret, "fresco": fresco, "amp": amp, "ts": ts, "zc": zc, "ap": ap, "sd": (base, s1, (spot - base) / s1) if (s1 and np.isfinite(s1)) else None, "sen": sen, "oi": (float(ks[i0]), float(gn_[i0])) if ok_oi else None, "vol": (vk, vv) if vv != 0 else None}
 def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
- if plan: L = ["<b>GEX Monitor v18.9 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
- else: L = ["<b>GEX Monitor v18.9</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
+ if plan: L = ["<b>GEX Monitor v19.0 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
+ else: L = ["<b>GEX Monitor v19.0</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
  disp = False
  for r in res:
   cw = f"${r['cw']:.2f}" if r["cw"] is not None else "N/A"
