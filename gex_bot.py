@@ -73,6 +73,7 @@ def num(x):
   v = float(x)
   return v if np.isfinite(v) else None
  except (TypeError, ValueError): return None
+fk = lambda k, v: f"${k:g}{'C' if v > 0 else 'P'} ({fm(v)})"
 def descargar(tk):
  url = f"https://cdn.cboe.com/api/global/delayed_quotes/options/{SYM.get(tk, tk)}.json"
  err = None
@@ -174,7 +175,7 @@ def calcular_gex(tk, ahora):
  hoy = ahora.date()
  _, abre, cierra = horario(ahora)
  ts = hora_dato(p)
- P, cache = [], {}
+ P, V, cache = [], [], {}
  for o in ops:
   m = OCC.match(str(o.get("option", "")))
   if not m or m.group("root") not in ROOTS.get(tk, {tk}): continue
@@ -182,10 +183,12 @@ def calcular_gex(tk, ahora):
   except ValueError: continue
   if exp < hoy: continue
   if exp not in cache: cache[exp] = max(0, dias_hab(hoy, exp) - 1)
-  iv = num(o.get("iv"))
-  oi, vol = max(0.0, num(o.get("open_interest")) or 0.0), max(0.0, num(o.get("volume")) or 0.0)
-  if iv is None or not (0 < iv <= IV_MAX) or (oi <= 0 and vol <= 0): continue
-  P.append((exp, m.group("root"), cache[exp], m.group("cp") == "C", int(m.group("strike")) / 1000.0, iv, oi) + tuple(np.nan if x is None else x for x in (num(o.get(k)) for k in ("gamma", "delta", "bid", "ask"))) + (vol,))
+  iv, oi, vol = num(o.get("iv")), num(o.get("open_interest")), max(0.0, num(o.get("volume")) or 0.0)
+  if iv is None or not (0 < iv <= IV_MAX): continue
+  stk, ec, gkey = int(m.group("strike")) / 1000.0, m.group("cp") == "C", (exp.toordinal(), m.group("root"))
+  if vol > 0: V.append((cache[exp], ec, stk, iv, vol, gkey))
+  if oi is None or oi <= 0: continue
+  P.append((exp, m.group("root"), cache[exp], ec, stk, iv, oi) + tuple(np.nan if x is None else x for x in (num(o.get(k)) for k in ("gamma", "delta", "bid", "ask"))))
  if not P:
   log(f"No hay contratos válidos para {tk}.")
   return None
@@ -198,7 +201,7 @@ def calcular_gex(tk, ahora):
  d0, d1 = min(x[2] for x in sel), max(x[2] for x in sel)
  rd = f"{d0}" if d0 == d1 else f"{d0}-{d1}"
  A = lambda i: np.array([x[i] for x in sel])
- K, IV, OI, DTE, GV, DV, BID, ASK, VOL = A(4), A(5), A(6), A(2), A(7), A(8), A(9), A(10), A(11)
+ K, IV, OI, DTE, GV, DV, BID, ASK = A(4), A(5), A(6), A(2), A(7), A(8), A(9), A(10)
  SG = np.where(A(3), 1.0, -1.0)
  gid = {g: i for i, g in enumerate(sorted({(x[0].toordinal(), x[1]) for x in sel}))}
  GRP = np.array([gid[(x[0].toordinal(), x[1])] for x in sel])
@@ -211,9 +214,7 @@ def calcular_gex(tk, ahora):
   mk = GRP == gi
   t = calibrar_t(s_ref, IVU[mk], GV[mk], DV[mk], SG[mk] > 0)
   TM[gi] = t if (t is not None and 1e-6 < t < 0.1) else max(int(DTE[mk][0]), 0.5) / 252.0
- T_arr = np.array([TM[g] for g in GRP])
- S_ = IVU * np.sqrt(T_arr)
- TV_ = IVU * np.sqrt(np.maximum(T_arr, TMIN))
+ S_ = IVU * np.sqrt(np.array([TM[g] for g in GRP]))
  if not (np.isfinite(S_).all() and (S_ > 0).all()):
   log(f"Datos corruptos (IV/T) en {tk}.")
   return None
@@ -224,22 +225,30 @@ def calcular_gex(tk, ahora):
   q = np.asarray(pr, dtype=float)
   return (gm(q) * (OI * SG * MULT)[None, :]).sum(axis=1) * q ** 2 * PCT
  gi_ = gm([s_ref])[0] * OI * SG * (MULT * s_ref ** 2 * PCT)
- gv_ = phi(np.log(s_ref / K) / TV_ + 0.5 * TV_) / (s_ref * TV_) * (MULT * s_ref ** 2 * PCT) * VOL * SG
  ks = np.unique(K)
  ik, ec = np.searchsorted(ks, K), SG > 0
- gc, gn, gvn = np.zeros(len(ks)), np.zeros(len(ks)), np.zeros(len(ks))
+ gc, gn = np.zeros(len(ks)), np.zeros(len(ks))
  np.add.at(gc, ik[ec], gi_[ec])
  np.add.at(gn, ik[~ec], gi_[~ec])
- np.add.at(gvn, ik, gv_)
  gp = -gn
  cw, pw = muros(ks, gc, gp)
- nt = lambda i: float(gc[i] - gp[i])
- ncw = nt(int(np.searchsorted(ks, cw))) if cw is not None else None
- npw = nt(int(np.searchsorted(ks, pw))) if pw is not None else None
  gn_ = gc - gp
  i0 = int(np.argmax(np.abs(gn_))) if len(gn_) else None
- pools = [(float(ks[i0]), float(gn_[i0]))] if (i0 is not None and abs(gn_[i0]) > 0) else []
- vpools = [(float(ks[i]), float(gvn[i])) for i in np.argsort(np.abs(gvn))[::-1][:1] if abs(gvn[i]) > 0]
+ ok_oi = i0 is not None and abs(gn_[i0]) > 0
+ iv_map = {(float(k), int(g)): float(u) for k, g, u in zip(K, GRP, IVU)}
+ gvn = {}
+ for dte_v, ec_v, kv, iv_v, vol_v, gkey_v in V:
+  if dte_v not in el: continue
+  g_id = gid.get(gkey_v)
+  iv_u = iv_map.get((kv, g_id), iv_v) if g_id is not None else iv_v
+  t_u = max(TM[g_id], TMIN) if g_id is not None else max(float(dte_v), 0.5) / 252.0
+  tv = iv_u * np.sqrt(t_u)
+  if not (np.isfinite(tv) and tv > 0): continue
+  gv = float(phi(np.log(s_ref / kv) / tv + 0.5 * tv) / (s_ref * tv)) * (MULT * s_ref ** 2 * PCT) * vol_v * (1.0 if ec_v else -1.0)
+  if np.isfinite(gv): gvn[kv] = gvn.get(kv, 0.0) + gv
+ vk = max(gvn, key=lambda k: abs(gvn[k])) if gvn else None
+ vv = gvn[vk] if vk is not None and abs(gvn[vk]) > 0 else 0.0
+ nt = lambda i: float(gc[i] - gp[i])
  flip = None
  if len(ks) > 1:
   v = curva(ks)
@@ -273,22 +282,16 @@ def calcular_gex(tk, ahora):
  sen = ""
  if fresco and ap is not None and s1 and np.isfinite(s1) and abre is not None and ahora < cierra and cw is not None and pw is not None:
   up, dn, nt_ = ap + 0.5 * s1, ap - 0.5 * s1, float(gi_.sum())
-  gpos = nt_ > 0 and (flip is None or spot > flip)
-  gneg = nt_ < 0 or (flip is not None and spot < flip)
-  if spot >= up and spot >= cw:
-   if gpos and (ncw is None or ncw > 0): sen = "SHORT · Rebote (GEX+)"
-   elif gneg or (ncw is not None and ncw < 0): sen = "LONG · Ruptura (GEX-)"
-  elif spot <= dn and spot <= pw:
-   if gpos and (npw is None or npw < 0): sen = "LONG · Rebote (GEX+)"
-   elif gneg: sen = "SHORT · Ruptura (GEX-)"
- return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "cw": cw, "pw": pw, "ncw": ncw, "npw": npw, "pools": pools, "vpools": vpools, "flip": flip, "net": float(gi_.sum()), "ret": ret, "fresco": fresco, "amp": amp, "ts": ts, "zc": zc, "ap": ap, "sd": (base, s1, (spot - base) / s1) if (s1 and np.isfinite(s1)) else None, "sen": sen}
+  if spot >= up and spot >= cw: sen = "SHORT · Rebote (GEX+)" if nt_ > 0 else ("LONG · Ruptura (GEX-)" if nt_ < 0 else "")
+  elif spot <= dn and spot <= pw: sen = "LONG · Rebote (GEX+)" if nt_ > 0 else ("SHORT · Ruptura (GEX-)" if nt_ < 0 else "")
+ return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "cw": cw, "pw": pw, "ncw": nt(int(np.searchsorted(ks, cw))) if cw is not None else None, "npw": nt(int(np.searchsorted(ks, pw))) if pw is not None else None, "flip": flip, "net": float(gi_.sum()), "ret": ret, "fresco": fresco, "amp": amp, "ts": ts, "zc": zc, "ap": ap, "sd": (base, s1, (spot - base) / s1) if (s1 and np.isfinite(s1)) else None, "sen": sen, "oi": (float(ks[i0]), float(gn_[i0])) if ok_oi else None, "vol": (vk, vv) if vv != 0 else None}
 def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
  if plan: L = ["<b>GEX Monitor v18.9 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
  else: L = ["<b>GEX Monitor v18.9</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
- disp, fk = False, lambda k, v: f"${k:g}{'C' if v > 0 else 'P'} ({fm(v)})"
+ disp = False
  for r in res:
   cw = f"${r['cw']:.2f}" if r["cw"] is not None else "N/A"
   pw = f"${r['pw']:.2f}" if r["pw"] is not None else "N/A"
@@ -308,8 +311,10 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   nv = sorted([(r["cw"], 3, f"🟩 Call wall: {cw}"), (r["spot"], 2, f"🟧 Spot: ${r['spot']:.2f}{ivt}"), (r["flip"], 1, f"🟦 Flip: {fl}"), (r["pw"], 0, f"🟥 Put wall: {pw}")], key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
   mm = f"Mín/Máx hoy: ${r['mn']:.2f} / ${r['mx']:.2f} ({(r['mx'] / r['mn'] - 1) * 100:.2f}%)\n" if (r["mx"] is not None and r["mn"] is not None) else ""
   b = "--------------------\n" f"<b>Ticker: {r['t']}</b>\nDTE: {r['dte']}\n{mm}\nNet GEX:\n{fm(r['net'])}\n{g}\n\n" + "\n".join(x[2] for x in nv) + "\n"
-  pt = (["🧲 OI: " + fk(*r["pools"][0])] if r["pools"] else []) + (["🔥 Volumen: " + fk(*r["vpools"][0])] if r["vpools"] else [])
-  if pt: b += "\n" + "\n".join(pt) + "\n"
+  if r["oi"] or r["vol"]:
+   b += "\n"
+   if r["oi"]: b += f"🧲 OI: {fk(*r['oi'])}\n"
+   if r["vol"]: b += f"🔥 Volumen: {fk(*r['vol'])}\n"
   if r["sd"]:
    base, s1, zz = r["sd"]
    b += f"\n{'Apertura' if r['ap'] is not None else 'Spot base'}: ${base:.2f}\n"
@@ -321,16 +326,18 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  if sin: L.append(f"⚠️ Sin datos actualizados: {', '.join(sin)}\n")
  if disp: L.append("⚠️ Muro disputado: en ese strike domina el lado contrario.")
  return "\n".join(L).strip()
+def partes(m, n=4000):
+ bl = m.split("--------------------\n")
+ out, cur = [], bl[0]
+ for b in bl[1:]:
+  b = "--------------------\n" + b
+  if len(cur) + len(b) > n and cur.strip(): out.append(cur); cur = b
+  else: cur += b
+ out.append(cur)
+ return [x.strip() for x in out if x.strip()]
 def enviar(m):
- url, partes, cur = f"https://api.telegram.org/bot{TOKEN}/sendMessage", [], ""
- for blk in m.split("\n--------------------\n"):
-  cand = f"{cur}\n--------------------\n{blk}" if cur else blk
-  if len(cand) <= 4000: cur = cand
-  else:
-   if cur: partes.append(cur)
-   cur = blk
- if cur: partes.append(cur)
- for parte in partes:
+ url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
+ for parte in partes(m):
   for i in range(3):
    try:
     requests.post(url, json={"chat_id": CHAT_ID, "text": parte, "parse_mode": "HTML", "disable_web_page_preview": True}, timeout=20).raise_for_status()
