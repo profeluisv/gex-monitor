@@ -1,4 +1,4 @@
-# GEX MONITOR v19.0 - GitHub Actions + Telegram
+# GEX MONITOR v19.1 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -67,6 +67,12 @@ def fm(x):
  a = abs(x)
  if a >= 1e6: return f"{x / 1e6:+.1f}M"
  if a >= 1e3: return f"{x / 1e3:+.0f}K"
+ return f"{x:+.0f}"
+def gs(x):
+ a = abs(x)
+ s = "+" if x >= 0 else "-"
+ if a >= 1e6: return f"{s}${a / 1e6:.1f}M"
+ if a >= 1e3: return f"{s}${a / 1e3:.0f}K"
  return f"{x:+.0f}"
 def num(x):
  try:
@@ -291,37 +297,65 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
- if plan: L = ["<b>GEX Monitor v19.0 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
- else: L = ["<b>GEX Monitor v19.0</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
+ if plan: L = ["<b>GEX Monitor v19.1 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
+ else: L = ["<b>GEX Monitor v19.1</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
  disp = False
  for r in res:
-  cw = f"${r['cw']:.2f}" if r["cw"] is not None else "N/A"
-  pw = f"${r['pw']:.2f}" if r["pw"] is not None else "N/A"
-  fl = f"${r['flip']:.2f}" if r["flip"] is not None else "N/A"
-  if r["ncw"] is not None:
-   cw += f" ({fm(r['ncw'])})"
-   if r["ncw"] < 0:
-    cw += " ⚠️"
-    disp = True
-  if r["npw"] is not None:
-   pw += f" ({fm(r['npw'])})"
-   if r["npw"] > 0:
-    pw += " ⚠️"
-    disp = True
-  g = "🟢 Gamma positivo" if r["net"] > 0 else ("🔴 Gamma negativo" if r["net"] < 0 else "⚪ Gamma neutro")
-  ivt = f" (IV: {r['iv'] * 100:.1f}%)" if r["iv"] is not None else ""
-  nv = sorted([(r["cw"], 3, f"🟩 Call wall: {cw}"), (r["spot"], 2, f"🟧 Spot: ${r['spot']:.2f}{ivt}"), (r["flip"], 1, f"🟦 Flip: {fl}"), (r["pw"], 0, f"🟥 Put wall: {pw}")], key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
-  mm = f"Mín/Máx hoy: ${r['mn']:.2f} / ${r['mx']:.2f} ({(r['mx'] / r['mn'] - 1) * 100:.2f}%)\n" if (r["mx"] is not None and r["mn"] is not None) else ""
-  b = "--------------------\n" f"<b>Ticker: {r['t']}</b>\nDTE: {r['dte']}\n{mm}\nNet GEX:\n{fm(r['net'])}\n{g}\n\n" + "\n".join(x[2] for x in nv) + "\n"
+  base = r["sd"][0] if r["sd"] else None
+  s1 = r["sd"][1] if r["sd"] else None
+  sig = lambda x: f"{(x - base) / s1:+.1f}σ" if (base is not None and s1 and s1 > 0 and x is not None) else ""
+  rows = []
+  if r["cw"] is not None:
+   l = f"🟩 Call: {r['cw']:.0f}"
+   if r["ncw"] is not None:
+    l += f" | {gs(r['ncw'])}"
+    if r["ncw"] < 0: l += " ⚠️"; disp = True
+   sg = sig(r["cw"])
+   if sg: l += f" | {sg}"
+   rows.append((r["cw"], 3, l))
+  sp = f"🟧 Spot: {r['spot']:.0f}"
+  sg = sig(r["spot"])
+  if sg: sp += f" | {sg}"
+  rows.append((r["spot"], 2, sp))
+  if r["pw"] is not None:
+   l = f"🟥 Put: {r['pw']:.0f}"
+   if r["npw"] is not None:
+    l += f" | {gs(r['npw'])}"
+    if r["npw"] > 0: l += " ⚠️"; disp = True
+   sg = sig(r["pw"])
+   if sg: l += f" | {sg}"
+   rows.append((r["pw"], 0, l))
+  if r["flip"] is not None:
+   l = f"🟦 Flip: {r['flip']:.0f}"
+   sg = sig(r["flip"])
+   if sg: l += f" | {sg}"
+   rows.append((r["flip"], 1, l))
+  rows.sort(key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
+  op = f"Open: ${r['ap']:.2f}\n" if r["ap"] is not None else ""
+  mm = f"1D: ${r['mn']:.2f} / ${r['mx']:.2f} ({(r['mx'] / r['mn'] - 1) * 100:.2f}%)\n" if (r["mx"] is not None and r["mn"] is not None) else ""
+  em = "🟢" if r["net"] > 0 else ("🔴" if r["net"] < 0 else "⚪")
+  gnet = f"{em} NET GEX: {gs(r['net'])}"
+  b = "--------------------\n" f"<b>Ticker: {r['t']}</b>\nDTE: {r['dte']}\n{op}{mm}\n{gnet}\n\nSTRIKE | NET GAMMA | SD\n" + "\n".join(x[2] for x in rows) + "\n"
   if r["oi"] or r["vol"]:
    b += "\n"
-   if r["oi"]: b += f"🧲 OI: {fk(*r['oi'])}\n"
-   if r["vol"]: b += f"🔥 Volumen: {fk(*r['vol'])}\n"
+   if r["oi"]:
+    k, v = r["oi"]
+    l = f"🧲 OI: {k:g}{'C' if v > 0 else 'P'} | {gs(v)}"
+    sg = sig(k)
+    if sg: l += f" | {sg}"
+    b += l + "\n"
+   if r["vol"]:
+    k, v = r["vol"]
+    l = f"🔥 Volume: {k:g}{'C' if v > 0 else 'P'} | {gs(v)}"
+    sg = sig(k)
+    if sg: l += f" | {sg}"
+    b += l + "\n"
   if r["sd"]:
    base, s1, zz = r["sd"]
-   b += f"\n{'Apertura' if r['ap'] is not None else 'Spot base'}: ${base:.2f}\n"
+   b += "\nIMPLIED VOLATILITY | SD\n"
+   if r["iv"] is not None: b += f"IV: {r['iv'] * 100:.1f}%\n"
    for n in (0.5, 1, 2, 3): b += f"{n:g}SD: ±${n * s1:.2f} (±{n * s1 / base * 100.0:.2f}%) | ${base - n * s1:.2f} / ${base + n * s1:.2f}\n"
-   if r["ap"] is not None: b += f"\n📍 Desde apertura: {sd(r['spot'] - r['ap'])} ({(r['spot'] / r['ap'] - 1) * 100.0:+.2f}%) · {zz:+.1f}σ{' ⚠️ cola' if abs(zz) >= ZC else ''}\n"
+   if r["ap"] is not None: b += f"\n📍 Open: {sd(r['spot'] - r['ap'])} ({(r['spot'] / r['ap'] - 1) * 100.0:+.2f}%) · {zz:+.1f}σ{' ⚠️ tail' if abs(zz) >= ZC else ''}\n"
    if r["sen"]: b += f"\n🎯 Señal: {r['sen']}\n"
   if not r["fresco"] and not plan: b += f"⚠️ Dato no actualizado (retraso {txt(r['ret']) if r['ret'] is not None else '?'})\n"
   L.append(b)
