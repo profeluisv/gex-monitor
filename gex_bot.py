@@ -1,4 +1,4 @@
-# GEX MONITOR v2.0 - GitHub Actions + Telegram
+# GEX MONITOR v2.1 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -177,19 +177,11 @@ def strat(net, spot, base, s1, cw, pw, oi_k, vol_k, iv):
  h = 0.5 * s1
  lv = [x for x in (oi_k, vol_k) if x is not None]
  if net > 0:
-  if spot >= base + h and cw is not None and spot >= cw:
-   e = max([cw] + lv)
-   if e >= spot: return ("SHORT", "bounce", e)
-  if spot <= base - h and pw is not None and spot <= pw:
-   e = min([pw] + lv)
-   if e <= spot: return ("LONG", "bounce", e)
+  if spot >= base + h and cw is not None and spot >= cw: return ("SHORT", "bounce", max([cw] + lv))
+  if spot <= base - h and pw is not None and spot <= pw: return ("LONG", "bounce", min([pw] + lv))
  elif net < 0:
-  if spot <= base - h and pw is not None and spot <= pw:
-   e = min([pw] + lv)
-   if e <= spot: return ("SHORT", "breakdown", e)
-  if spot >= base + h and cw is not None and spot >= cw:
-   e = max([cw] + lv)
-   if e >= spot: return ("LONG", "breakout", e)
+  if spot <= base - h and pw is not None and spot <= pw: return ("SHORT", "breakdown", min([pw] + lv))
+  if spot >= base + h and cw is not None and spot >= cw: return ("LONG", "breakout", max([cw] + lv))
  return None
 def sltp(entry, side, iv):
  if iv is None or not np.isfinite(iv) or iv <= 0: return entry, entry, 0.0, 0.0
@@ -331,8 +323,8 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
- if plan: L = ["<b>GEX Monitor v2.0 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
- else: L = ["<b>GEX Monitor v2.0</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
+ if plan: L = ["<b>GEX Monitor v2.1 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
+ else: L = ["<b>GEX Monitor v2.1</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
  disp = False
  for r in res:
   base, s1 = r["base"], r["s1"]
@@ -364,13 +356,13 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
    b += "\n"
    if r["oi"]:
     k, v = r["oi"]
-    b += f"🧲 OI: {k:g}{'C' if v > 0 else 'P'}\n"
+    b += f"🧲 OI: {px(k)}{'C' if v > 0 else 'P'}\n"
    if r["vol"]:
     k, v = r["vol"]
-    b += f"🔥 Volume: {k:g}{'C' if v > 0 else 'P'}\n"
+    b += f"🔥 Volume: {px(k)}{'C' if v > 0 else 'P'}\n"
   if r["sen"]:
    side, kind, entry, sl, tp, a, bb = r["sen"]
-   op = ">" if entry >= r["spot"] else "<"
+   op = ">" if (side, kind) in {("SHORT", "bounce"), ("LONG", "breakout")} else "<"
    b += f"\n🎯 STRATEGY\n{side} ({kind}) {op} {px(entry)}\nSL {px(sl)} ({a * 100:.1f}%) · TP {px(tp)} ({bb * 100:.1f}%) · RR 1:{bb / a:.0f}\n"
   if not r["fresco"] and not plan: b += f"\n⚠️ Dato no actualizado (retraso {txt(r['ret']) if r['ret'] is not None else '?'})\n"
   L.append(b)
