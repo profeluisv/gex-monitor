@@ -1,4 +1,4 @@
-# GEX MONITOR v2.1 - GitHub Actions + Telegram
+# GEX MONITOR v2.2 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -177,11 +177,19 @@ def strat(net, spot, base, s1, cw, pw, oi_k, vol_k, iv):
  h = 0.5 * s1
  lv = [x for x in (oi_k, vol_k) if x is not None]
  if net > 0:
-  if spot >= base + h and cw is not None and spot >= cw: return ("SHORT", "bounce", max([cw] + lv))
-  if spot <= base - h and pw is not None and spot <= pw: return ("LONG", "bounce", min([pw] + lv))
+  if cw is not None:
+   mx = max([cw] + lv)
+   if spot >= base + h and spot >= mx: return ("SHORT", "bounce", mx)
+  if pw is not None:
+   mn = min([pw] + lv)
+   if spot <= base - h and spot <= mn: return ("LONG", "bounce", mn)
  elif net < 0:
-  if spot <= base - h and pw is not None and spot <= pw: return ("SHORT", "breakdown", min([pw] + lv))
-  if spot >= base + h and cw is not None and spot >= cw: return ("LONG", "breakout", max([cw] + lv))
+  if pw is not None:
+   mn = min([pw] + lv)
+   if spot <= base - h and spot <= mn: return ("SHORT", "breakdown", mn)
+  if cw is not None:
+   mx = max([cw] + lv)
+   if spot >= base + h and spot >= mx: return ("LONG", "breakout", mx)
  return None
 def sltp(entry, side, iv):
  if iv is None or not np.isfinite(iv) or iv <= 0: return entry, entry, 0.0, 0.0
@@ -323,8 +331,8 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
- if plan: L = ["<b>GEX Monitor v2.1 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
- else: L = ["<b>GEX Monitor v2.1</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
+ if plan: L = ["<b>GEX Monitor v2.2 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
+ else: L = ["<b>GEX Monitor v2.2</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
  disp = False
  for r in res:
   base, s1 = r["base"], r["s1"]
