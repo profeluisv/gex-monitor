@@ -1,4 +1,4 @@
-# GEX MONITOR v2.7 - GitHub Actions + Telegram
+# GEX MONITOR v2.8 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -324,8 +324,8 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
- if plan: L = ["<b>GEX Monitor v2.7 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
- else: L = ["<b>GEX Monitor v2.7</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
+ if plan: L = ["<b>GEX Monitor v2.8 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
+ else: L = ["<b>GEX Monitor v2.8</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
  disp = False
  for r in res:
   base, s1 = r["base"], r["s1"]
@@ -352,24 +352,30 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   if r["flip"] is not None:
    rows.append((r["flip"], 1, f"🟦 Flip: {px(r['flip'])} ({pcs(r['flip'], base, s1)})"))
   rows.sort(key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
-  vline = None
-  v_anchor = 0.0
   if r["vol"]:
    k, v = r["vol"]
    vside = "🟩 Call:" if v > 0 else "🟥 Put:"
    vline = f"{vside} {px(k)} ({pcs(k, base, s1)}) {gs(v)}"
-   v_anchor = k
-  oi_anchor = max((x[0] for x in rows if x[0] is not None), default=0.0)
-  oi_net_at = None
-  if oi_anchor == r["cw"] and r["ncw"] is not None: oi_net_at = r["ncw"]
-  elif oi_anchor == r["pw"] and r["npw"] is not None: oi_net_at = r["npw"]
-  v_win = bool(vline) and (v_anchor > oi_anchor or (v_anchor == oi_anchor and (oi_net_at is None or abs(r["vol"][1]) > abs(oi_net_at))))
-  if v_win:
-   b += "\nVolume:\n\n" + vline + "\n\nOI:\n\n" + "\n".join(x[2] for x in rows) + "\n"
+   drop = []
+   best_mag = abs(v)
+   if k == r["cw"] and r["ncw"] is not None:
+    drop.append((r["cw"], 3))
+    if abs(r["ncw"]) > best_mag:
+     best_mag = abs(r["ncw"])
+     vline = [x[2] for x in rows if x[0] == r["cw"] and x[1] == 3][0]
+   if k == r["pw"] and r["npw"] is not None:
+    drop.append((r["pw"], 0))
+    if abs(r["npw"]) > best_mag:
+     best_mag = abs(r["npw"])
+     vline = [x[2] for x in rows if x[0] == r["pw"] and x[1] == 0][0]
+   fr = [x for x in rows if (x[0], x[1]) not in drop]
+   vrows = [x[2] for x in fr if x[0] is not None and x[0] > k]
+   orows = [x[2] for x in fr if x[0] is None or x[0] <= k]
+   b += "\nVolume:\n\n" + ("\n".join(vrows) + "\n" if vrows else "") + vline + "\n"
+   if orows:
+    b += "\nOI:\n\n" + "\n".join(orows) + "\n"
   else:
    b += "\nOI:\n\n" + "\n".join(x[2] for x in rows) + "\n"
-   if vline:
-    b += "\nVolume:\n\n" + vline + "\n"
   if r["sen"]:
    side, kind, entry, sl, tp, a, bb = r["sen"]
    op = ">" if (side, kind) in {("SHORT", "bounce"), ("LONG", "breakout")} else "<"
