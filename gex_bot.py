@@ -1,4 +1,4 @@
-# GEX MONITOR v2.2 - GitHub Actions + Telegram
+# GEX MONITOR v2.3 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -174,7 +174,7 @@ def muros(ks, gc, gp):
  return (float(ks[np.argmax(gc)]) if gc.max() > 0 else None), (float(ks[np.argmax(gp)]) if gp.max() > 0 else None)
 def strat(net, spot, base, s1, cw, pw, oi_k, vol_k, iv):
  if not (s1 and s1 > 0 and base and iv is not None): return None
- h = 0.5 * s1
+ h = s1
  lv = [x for x in (oi_k, vol_k) if x is not None]
  if net > 0:
   if cw is not None:
@@ -331,8 +331,8 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
- if plan: L = ["<b>GEX Monitor v2.2 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
- else: L = ["<b>GEX Monitor v2.2</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
+ if plan: L = ["<b>GEX Monitor v2.3 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
+ else: L = ["<b>GEX Monitor v2.3</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
  disp = False
  for r in res:
   base, s1 = r["base"], r["s1"]
