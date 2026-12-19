@@ -1,10 +1,10 @@
-# GEX MONITOR v2.3 - GitHub Actions + Telegram
+# GEX MONITOR v2.4 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
 import numpy as np, pandas as pd, requests
 from curl_cffi import requests as cf
-TICKERS = ["SPX", "NDX", "SPY", "QQQ", "IWM", "GLD", "IBIT"]
+TICKERS = ["SPX", "SPY"]
 TDTE = 1
 TOKEN = "8624586813:AAE3Vvh-ic3WIddMJI-b4X2QF6Ii8AP2VD4"
 CHAT_ID = "@gex_monitor"
@@ -173,23 +173,16 @@ def muros(ks, gc, gp):
   return (mejor[1], mejor[2]) if mejor is not None else (None, None)
  return (float(ks[np.argmax(gc)]) if gc.max() > 0 else None), (float(ks[np.argmax(gp)]) if gp.max() > 0 else None)
 def strat(net, spot, base, s1, cw, pw, oi_k, vol_k, iv):
- if not (s1 and s1 > 0 and base and iv is not None): return None
- h = s1
+ if iv is None: return None
  lv = [x for x in (oi_k, vol_k) if x is not None]
- if net > 0:
-  if cw is not None:
-   mx = max([cw] + lv)
-   if spot >= base + h and spot >= mx: return ("SHORT", "bounce", mx)
-  if pw is not None:
-   mn = min([pw] + lv)
-   if spot <= base - h and spot <= mn: return ("LONG", "bounce", mn)
- elif net < 0:
-  if pw is not None:
-   mn = min([pw] + lv)
-   if spot <= base - h and spot <= mn: return ("SHORT", "breakdown", mn)
-  if cw is not None:
-   mx = max([cw] + lv)
-   if spot >= base + h and spot >= mx: return ("LONG", "breakout", mx)
+ if cw is not None:
+  mx = max([cw] + lv)
+  if iv <= 0.20 and spot >= mx: return ("SHORT", "bounce", mx)
+  if 0.225 <= iv <= 0.25 and spot >= mx: return ("LONG", "breakout", mx)
+ if pw is not None:
+  mn = min([pw] + lv)
+  if 0.20 <= iv <= 0.225 and spot <= mn: return ("SHORT", "breakdown", mn)
+  if iv >= 0.25 and spot <= mn: return ("LONG", "bounce", mn)
  return None
 def sltp(entry, side, iv):
  if iv is None or not np.isfinite(iv) or iv <= 0: return entry, entry, 0.0, 0.0
@@ -331,8 +324,8 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
- if plan: L = ["<b>GEX Monitor v2.3 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
- else: L = ["<b>GEX Monitor v2.3</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
+ if plan: L = ["<b>GEX Monitor v2.4 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
+ else: L = ["<b>GEX Monitor v2.4</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
  disp = False
  for r in res:
   base, s1 = r["base"], r["s1"]
