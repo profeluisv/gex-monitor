@@ -63,11 +63,6 @@ def estado_sesion(ahora):
  return "pre" if ahora < abre else "sesion"
 phi = lambda x: np.exp(-0.5 * x * x) / np.sqrt(2.0 * np.pi)
 txt = lambda m: f"{m:.0f} min" if m < 120 else (f"{m / 60:.1f} h" if m < 2880 else f"{m / 1440:.1f} days")
-def fm(x):
- a = abs(x)
- if a >= 1e6: return f"{x / 1e6:+.1f}M"
- if a >= 1e3: return f"{x / 1e3:+.0f}K"
- return f"{x:+.0f}"
 def gs(x):
  a = abs(x)
  s = "+" if x >= 0 else "-"
@@ -94,7 +89,7 @@ def descargar(tk):
   except Exception as e:
    err = e
    time.sleep(2 * (i + 1))
- log(f"Error con {tk}: {err}")
+ log(f"Error with {tk}: {err}")
 def hora_dato(p):
  tr = [t for t in (o.get("last_trade_time") for o in p["data"]["options"]) if isinstance(t, str) and t.strip()]
  for v, z in ([(max(tr), TZ)] if tr else []) + [(p.get("timestamp"), "UTC"), (p["data"].get("last_trade_time"), "UTC")]:
@@ -160,21 +155,36 @@ def muros(ks, gc, gp):
    if mejor is None or cand[0] > mejor[0]: mejor = cand
   return (mejor[1], mejor[2]) if mejor is not None else (None, None)
  return (float(ks[np.argmax(gc)]) if gc.max() > 0 else None), (float(ks[np.argmax(gp)]) if gp.max() > 0 else None)
-def strat(net, spot, cw, pw, mx, mn):
+def niveles_strat(cw, ncw, pw, npw, vk, vv):
+ cands_long = []
+ if cw is not None and ncw is not None and ncw > 0: cands_long.append(cw)
+ if vk is not None and vv > 0: cands_long.append(vk)
+ call_lvl = max(cands_long) if cands_long else None
+ cands_short = []
+ if pw is not None and npw is not None and npw < 0: cands_short.append(pw)
+ if vk is not None and vv < 0: cands_short.append(vk)
+ put_lvl = min(cands_short) if cands_short else None
+ return call_lvl, put_lvl
+def strat(net, spot, call_lvl, put_lvl, mx, mn):
  if mx is None or mn is None: return None
- lo = cw is not None and mx > cw and spot > cw
- sh = pw is not None and mn < pw and spot < pw
+ lo = call_lvl is not None and mx > call_lvl
+ sh = put_lvl is not None and mn < put_lvl
  if lo and sh: return None
  slp = SL_PCT
  tpp = slp * (2.0 if net < 0 else 1.0)
- if lo: return ("LONG", spot, slp, tpp)
- if sh: return ("SHORT", spot, slp, tpp)
+ if lo: return ("LONG", spot, slp, tpp, call_lvl)
+ if sh: return ("SHORT", spot, slp, tpp, put_lvl)
  return None
 def pcs(v, base, s1):
  if not base: return ""
  parts = [f"{(v / base - 1) * 100:+.2f}%"]
  if s1 and s1 > 0: parts.append(f"{(v - base) / s1:+.1f}σ")
  return " ".join(parts)
+def esc(s): return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+def fila(em, lab, v, base, s1, g=None, warn=False):
+ t = f"{lab:<5}{px(v):>5} {pcs(v, base, s1):<12}"
+ if g is not None: t += f" {g}"
+ return f"{em} <code>{esc(t.rstrip())}</code>" + (" ⚠️" if warn else "")
 def calcular_gex(tk, ahora):
  p = descargar(tk)
  if p is None: return None
@@ -284,24 +294,16 @@ def calcular_gex(tk, ahora):
  if ap is not None and (ap <= 0 or abs(spot / ap - 1) > 0.5): ap = None
  base = ap if ap is not None else spot
  s1 = base * iv_s / np.sqrt(252.0) if (iv_s is not None and iv_s > 0) else None
- st = strat(net, spot, cw, pw, mx, mn) if (fresco and not pre) else None
- return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "cw": cw, "pw": pw, "ncw": ncw, "npw": npw,
-   "flip": flip, "net": net, "ret": ret, "fresco": fresco, "ts": ts, "ap": ap, "base": base, "s1": s1,
-   "vk": vk, "vv": vv, "st": st}
-def esc(s): return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+ call_lvl, put_lvl = niveles_strat(cw, ncw, pw, npw, vk, vv)
+ st = strat(net, spot, call_lvl, put_lvl, mx, mn) if (fresco and not pre) else None
+ return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "cw": cw, "pw": pw, "ncw": ncw, "npw": npw, "flip": flip, "net": net, "ret": ret, "fresco": fresco, "ts": ts, "ap": ap, "base": base, "s1": s1, "vk": vk, "vv": vv, "st": st}
 def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
- if plan:
-  L = ["<b>GEX Monitor v3.6 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
- else:
-  L = ["<b>GEX Monitor v3.6</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
+ if plan: L = ["<b>GEX Monitor v3.6 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
+ else: L = ["<b>GEX Monitor v3.6</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
  disp = False
- def fila(em, lab, v, base, s1, g=None, warn=False):
-  t = f"{lab:<5}{px(v):>5} {pcs(v, base, s1):<12}"
-  if g is not None: t += f" {g}"
-  return f"{em} <code>{esc(t.rstrip())}</code>" + (" ⚠️" if warn else "")
  for r in res:
   base, s1, cw, pw, ncw, npw, vk, vv = r["base"], r["s1"], r["cw"], r["pw"], r["ncw"], r["npw"], r["vk"], r["vv"]
   em = "🟢" if r["net"] > 0 else ("🔴" if r["net"] < 0 else "⚪")
@@ -330,11 +332,11 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   rows.sort(key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
   b += "\n".join(x[2] for x in rows) + "\n"
   if r["st"] is not None:
-   side, entry, slp, tpp = r["st"]
+   side, entry, slp, tpp, lvl = r["st"]
    sl = entry * (1 - slp) if side == "LONG" else entry * (1 + slp)
    tp = entry * (1 + tpp) if side == "LONG" else entry * (1 - tpp)
-   op = "&gt;" if side == "LONG" else "&lt;"
-   b += f"\n🎯 <b>{side}</b> · Spot {op} {px(entry)}\nSL {px(sl)} ({slp * 100:.1f}%) · TP {px(tp)} ({tpp * 100:.1f}%) · RR 1:{tpp / slp:.0f}\n"
+   op = f"High &gt; {px(lvl)}" if side == "LONG" else f"Low &lt; {px(lvl)}"
+   b += f"\n🎯 <b>{side}</b> · {op} · Spot {px(entry)}\nSL {px(sl)} ({slp * 100:.1f}%) · TP {px(tp)} ({tpp * 100:.1f}%) · RR 1:{tpp / slp:.0f}\n"
   if not r["fresco"] and not plan:
    b += f"\n⚠️ Stale data (delay {txt(r['ret']) if r['ret'] is not None else '?'})\n"
   L.append(b)
