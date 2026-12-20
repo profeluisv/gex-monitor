@@ -1,4 +1,4 @@
-# GEX MONITOR v3.1 - GitHub Actions + Telegram
+# GEX MONITOR v3.2 - GitHub Actions + Telegram (HTML)
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -290,53 +290,54 @@ def calcular_gex(tk, ahora):
  return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "cw": cw, "pw": pw, "ncw": ncw, "npw": npw,
    "flip": flip, "net": net, "ret": ret, "fresco": fresco, "ts": ts, "ap": ap, "base": base, "s1": s1,
    "vk": vk, "vv": vv, "st": st}
+def esc(s): return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
  if plan:
-  L = ["*GEX Monitor v3.1 · PRE-OPEN PLAN*", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
+  L = ["<b>GEX Monitor v3.2 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
  else:
-  L = ["*GEX Monitor v3.1*", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
+  L = ["<b>GEX Monitor v3.2</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
  disp = False
  for r in res:
   base, s1, cw, pw, ncw, npw, vk, vv = r["base"], r["s1"], r["cw"], r["pw"], r["ncw"], r["npw"], r["vk"], r["vv"]
   em = "🟢" if r["net"] > 0 else ("🔴" if r["net"] < 0 else "⚪")
-  b = "--------------------\n" f"*{r['t']}* · DTE: {r['dte']}\n"
+  b = "--------------------\n" f"<b>{esc(r['t'])}</b> · DTE: {r['dte']}\n"
   if r["ap"] is not None: b += f"Open: ${r['ap']:.2f}\n"
   if r["iv"] is not None: b += f"IV: {r['iv'] * 100:.1f}%\n"
   if r["mx"] is not None and r["mn"] is not None: b += f"1D: ${r['mn']:.2f} / ${r['mx']:.2f} ({(r['mx'] / r['mn'] - 1) * 100:.2f}%)\n"
-  b += f"\n{em} *NET GEX: {gs(r['net'])}*\n\n"
+  b += f"\n{em} <b>NET GEX: {gs(r['net'])}</b>\n\n"
   rows = []
   drop_cw = vv != 0 and vk == cw and ncw is not None and abs(vv) >= abs(ncw)
   drop_pw = vv != 0 and vk == pw and npw is not None and abs(vv) >= abs(npw)
   drop_vol = vv != 0 and ((vk == cw and ncw is not None and abs(ncw) > abs(vv)) or (vk == pw and npw is not None and abs(npw) > abs(vv)))
   if cw is not None and not drop_cw:
-   l = f"🟩 C (OI):  {px(cw)} ({pcs(cw, base, s1)})"
+   l = f"🟩 C (OI):  {px(cw):>6} ({pcs(cw, base, s1)})"
    if ncw is not None:
     l += f" {gs(ncw)}"
     if ncw < 0: l += " ⚠️"; disp = True
    rows.append((cw, 3, l))
-  rows.append((r["spot"], 2, f"🟧 S:      {px(r['spot'])} ({pcs(r['spot'], base, s1)})"))
+  rows.append((r["spot"], 2, f"🟧 S:      {px(r['spot']):>6} ({pcs(r['spot'], base, s1)})"))
   if pw is not None and not drop_pw:
-   l = f"🟥 P (OI):  {px(pw)} ({pcs(pw, base, s1)})"
+   l = f"🟥 P (OI):  {px(pw):>6} ({pcs(pw, base, s1)})"
    if npw is not None:
     l += f" {gs(npw)}"
     if npw > 0: l += " ⚠️"; disp = True
    rows.append((pw, 0, l))
   if r["flip"] is not None:
-   rows.append((r["flip"], 1, f"🟦 F:      {px(r['flip'])} ({pcs(r['flip'], base, s1)})"))
+   rows.append((r["flip"], 1, f"🟦 F:      {px(r['flip']):>6} ({pcs(r['flip'], base, s1)})"))
   if vv != 0 and not drop_vol:
    vside = "🟩 C (Vol):" if vv > 0 else "🟥 P (Vol):"
-   rows.append((vk, 4, f"{vside} {px(vk)} ({pcs(vk, base, s1)}) {gs(vv)}"))
+   rows.append((vk, 4, f"{vside} {px(vk):>6} ({pcs(vk, base, s1)}) {gs(vv)}"))
   rows.sort(key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
-  b += "\n".join(x[2] for x in rows) + "\n"
+  b += "<pre>" + "\n".join(esc(x[2]) for x in rows) + "</pre>\n"
   if r["st"] is not None:
    side, entry, slp, tpp = r["st"]
    sl = entry * (1 - slp) if side == "LONG" else entry * (1 + slp)
    tp = entry * (1 + tpp) if side == "LONG" else entry * (1 - tpp)
-   op = ">" if side == "LONG" else "<"
-   b += f"\n🎯 *{side}* · Spot {op} {px(entry)}\nSL {px(sl)} ({slp * 100:.1f}%) · TP {px(tp)} ({tpp * 100:.1f}%) · RR 1:{tpp / slp:.0f}\n"
+   op = "&gt;" if side == "LONG" else "&lt;"
+   b += f"\n🎯 <b>{side}</b> · Spot {op} {px(entry)}\nSL {px(sl)} ({slp * 100:.1f}%) · TP {px(tp)} ({tpp * 100:.1f}%) · RR 1:{tpp / slp:.0f}\n"
   if not r["fresco"] and not plan:
    b += f"⚠️ Stale data (delay {txt(r['ret']) if r['ret'] is not None else '?'})\n"
   L.append(b)
@@ -357,7 +358,7 @@ def enviar(m):
  for parte in partes(m):
   for i in range(3):
    try:
-    requests.post(url, json={"chat_id": CHAT_ID, "text": parte, "parse_mode": "Markdown", "disable_web_page_preview": True}, timeout=20).raise_for_status()
+    requests.post(url, json={"chat_id": CHAT_ID, "text": parte, "parse_mode": "HTML", "disable_web_page_preview": True}, timeout=20).raise_for_status()
     break
    except requests.RequestException as e:
     log(f"Telegram error ({i + 1}): {e}")
