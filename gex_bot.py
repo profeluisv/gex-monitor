@@ -1,4 +1,4 @@
-# GEX MONITOR v3.3 - GitHub Actions + Telegram (HTML)
+# GEX MONITOR v3.4 - GitHub Actions + Telegram (HTML)
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -296,14 +296,14 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
  if plan:
-  L = ["<b>GEX Monitor v3.3 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
+  L = ["<b>GEX Monitor v3.4 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
  else:
-  L = ["<b>GEX Monitor v3.3</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
+  L = ["<b>GEX Monitor v3.4</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
  disp = False
  def fila(em, lab, v, base, s1, g=None, warn=False):
-  t = f"{lab:<5} {px(v):>7}  {pcs(v, base, s1):<12}"
+  t = f"{lab:<5}{px(v):>5} {pcs(v, base, s1):<12}"
   if g is not None: t += f" {g}"
-  return f"{em} <code>{esc(t)}</code>" + (" ⚠️" if warn else "")
+  return f"{em} <code>{esc(t.rstrip())}</code>" + (" ⚠️" if warn else "")
  for r in res:
   base, s1, cw, pw, ncw, npw, vk, vv = r["base"], r["s1"], r["cw"], r["pw"], r["ncw"], r["npw"], r["vk"], r["vv"]
   em = "🟢" if r["net"] > 0 else ("🔴" if r["net"] < 0 else "⚪")
