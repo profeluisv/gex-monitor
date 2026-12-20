@@ -1,4 +1,4 @@
-# GEX MONITOR v3.6 - GitHub Actions + Telegram (HTML)
+# GEX MONITOR v3.7 - GitHub Actions + Telegram (HTML)
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -165,10 +165,9 @@ def niveles_strat(cw, ncw, pw, npw, vk, vv):
  if vk is not None and vv < 0: cands_short.append(vk)
  put_lvl = min(cands_short) if cands_short else None
  return call_lvl, put_lvl
-def strat(net, spot, call_lvl, put_lvl, mx, mn):
- if mx is None or mn is None: return None
- lo = call_lvl is not None and mx > call_lvl
- sh = put_lvl is not None and mn < put_lvl
+def strat(net, spot, call_lvl, put_lvl):
+ lo = call_lvl is not None and spot > call_lvl
+ sh = put_lvl is not None and spot < put_lvl
  if lo and sh: return None
  slp = SL_PCT
  tpp = slp * (2.0 if net < 0 else 1.0)
@@ -295,14 +294,14 @@ def calcular_gex(tk, ahora):
  base = ap if ap is not None else spot
  s1 = base * iv_s / np.sqrt(252.0) if (iv_s is not None and iv_s > 0) else None
  call_lvl, put_lvl = niveles_strat(cw, ncw, pw, npw, vk, vv)
- st = strat(net, spot, call_lvl, put_lvl, mx, mn) if (fresco and not pre) else None
+ st = strat(net, spot, call_lvl, put_lvl) if (fresco and not pre) else None
  return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "cw": cw, "pw": pw, "ncw": ncw, "npw": npw, "flip": flip, "net": net, "ret": ret, "fresco": fresco, "ts": ts, "ap": ap, "base": base, "s1": s1, "vk": vk, "vv": vv, "st": st}
 def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
- if plan: L = ["<b>GEX Monitor v3.6 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
- else: L = ["<b>GEX Monitor v3.6</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
+ if plan: L = ["<b>GEX Monitor v3.7 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
+ else: L = ["<b>GEX Monitor v3.7</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
  disp = False
  for r in res:
   base, s1, cw, pw, ncw, npw, vk, vv = r["base"], r["s1"], r["cw"], r["pw"], r["ncw"], r["npw"], r["vk"], r["vv"]
@@ -335,8 +334,8 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
    side, entry, slp, tpp, lvl = r["st"]
    sl = entry * (1 - slp) if side == "LONG" else entry * (1 + slp)
    tp = entry * (1 + tpp) if side == "LONG" else entry * (1 - tpp)
-   op = f"High &gt; {px(lvl)}" if side == "LONG" else f"Low &lt; {px(lvl)}"
-   b += f"\n🎯 <b>{side}</b> · {op} · Spot {px(entry)}\nSL {px(sl)} ({slp * 100:.1f}%) · TP {px(tp)} ({tpp * 100:.1f}%) · RR 1:{tpp / slp:.0f}\n"
+   op = "&gt;" if side == "LONG" else "&lt;"
+   b += f"\n🎯 <b>{side}</b> · Spot {op} {px(lvl)}\nSL {px(sl)} ({slp * 100:.1f}%) · TP {px(tp)} ({tpp * 100:.1f}%) · RR 1:{tpp / slp:.0f}\n"
   if not r["fresco"] and not plan:
    b += f"\n⚠️ Stale data (delay {txt(r['ret']) if r['ret'] is not None else '?'})\n"
   L.append(b)
