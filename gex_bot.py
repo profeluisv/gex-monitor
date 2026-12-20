@@ -1,4 +1,4 @@
-# GEX MONITOR v3.0 - GitHub Actions + Telegram
+# GEX MONITOR v3.1 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -294,8 +294,8 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
- if plan: L = ["<b>GEX Monitor v3.0 · PRE-OPEN PLAN</b>", f"Day: {ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
- else: L = ["<b>GEX Monitor v3.0</b>", f"Day: {ahora_ny:%Y-%m-%d}", f"Time: {ahora_ny:%H:%M} NY", ""]
+ if plan: L = ["<b>GEX Monitor v3.1 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
+ else: L = ["<b>GEX Monitor v3.1</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
  disp = False
  for r in res:
   base, s1, cw, pw, ncw, npw, vk, vv = r["base"], r["s1"], r["cw"], r["pw"], r["ncw"], r["npw"], r["vk"], r["vv"]
@@ -310,22 +310,22 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   drop_pw = vv != 0 and vk == pw and npw is not None and abs(vv) >= abs(npw)
   drop_vol = vv != 0 and ((vk == cw and ncw is not None and abs(ncw) > abs(vv)) or (vk == pw and npw is not None and abs(npw) > abs(vv)))
   if cw is not None and not drop_cw:
-   l = f"🟩 Call (OI): {px(cw)} ({pcs(cw, base, s1)})"
+   l = f"🟩 {'C (OI):'.ljust(9)}{px(cw)} ({pcs(cw, base, s1)})"
    if ncw is not None:
     l += f" {gs(ncw)}"
     if ncw < 0: l += " ⚠️"; disp = True
    rows.append((cw, 3, l))
-  rows.append((r["spot"], 2, f"🟧 Spot:      {px(r['spot'])} ({pcs(r['spot'], base, s1)})"))
+  rows.append((r["spot"], 2, f"🟧 {'S:'.ljust(9)}{px(r['spot'])} ({pcs(r['spot'], base, s1)})"))
   if pw is not None and not drop_pw:
-   l = f"🟥 Put (OI):  {px(pw)} ({pcs(pw, base, s1)})"
+   l = f"🟥 {'P (OI):'.ljust(9)}{px(pw)} ({pcs(pw, base, s1)})"
    if npw is not None:
     l += f" {gs(npw)}"
     if npw > 0: l += " ⚠️"; disp = True
    rows.append((pw, 0, l))
   if r["flip"] is not None:
-   rows.append((r["flip"], 1, f"🟦 Flip:      {px(r['flip'])} ({pcs(r['flip'], base, s1)})"))
+   rows.append((r["flip"], 1, f"🟦 {'F:'.ljust(9)}{px(r['flip'])} ({pcs(r['flip'], base, s1)})"))
   if vv != 0 and not drop_vol:
-   vside = "🟩 Call (Vol):" if vv > 0 else "🟥 Put (Vol): "
+   vside = "🟩 C (Vol):" if vv > 0 else "🟥 P (Vol):"
    rows.append((vk, 4, f"{vside} {px(vk)} ({pcs(vk, base, s1)}) {gs(vv)}"))
   rows.sort(key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
   b += "\n".join(x[2] for x in rows) + "\n"
