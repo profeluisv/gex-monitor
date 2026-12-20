@@ -1,4 +1,4 @@
-# GEX MONITOR v3.5 - GitHub Actions + Telegram (HTML)
+# GEX MONITOR v3.6 - GitHub Actions + Telegram (HTML)
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -162,8 +162,8 @@ def muros(ks, gc, gp):
  return (float(ks[np.argmax(gc)]) if gc.max() > 0 else None), (float(ks[np.argmax(gp)]) if gp.max() > 0 else None)
 def strat(net, spot, cw, pw, mx, mn):
  if mx is None or mn is None: return None
- lo = cw is not None and mx > cw
- sh = pw is not None and mn < pw
+ lo = cw is not None and mx > cw and spot > cw
+ sh = pw is not None and mn < pw and spot < pw
  if lo and sh: return None
  slp = SL_PCT
  tpp = slp * (2.0 if net < 0 else 1.0)
@@ -294,9 +294,9 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
  if plan:
-  L = ["<b>GEX Monitor v3.5 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
+  L = ["<b>GEX Monitor v3.6 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
  else:
-  L = ["<b>GEX Monitor v3.5</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
+  L = ["<b>GEX Monitor v3.6</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
  disp = False
  def fila(em, lab, v, base, s1, g=None, warn=False):
   t = f"{lab:<5}{px(v):>5} {pcs(v, base, s1):<12}"
