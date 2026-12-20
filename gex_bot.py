@@ -1,4 +1,4 @@
-# GEX MONITOR v2.8 - GitHub Actions + Telegram
+# GEX MONITOR v3.0 - GitHub Actions + Telegram
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -13,7 +13,6 @@ TZ = "America/New_York"
 MULT, PCT, RMAX, IV_MAX, ZC, TMIN = 100, 0.01, 45, 3.0, 2.0, 1.0 / (252.0 * 6.5)
 IV_T1, IV_T2 = 0.15, 0.30
 SL_P = (0.01, 0.02, 0.04)
-TP_P = (0.02, 0.04, 0.08)
 SYM = {"SPX": "_SPX", "NDX": "_NDX"}
 ROOTS = {"SPX": {"SPX", "SPXW"}, "NDX": {"NDX", "NDXP"}}
 OCC = re.compile(r"^(?P<root>[A-Z]{1,6}\d?)(?P<date>\d{6})(?P<cp>[CP])(?P<strike>\d{8})$")
@@ -64,8 +63,7 @@ def estado_sesion(ahora):
  if abre is None or ahora >= cierra: return "cierre"
  return "pre" if ahora < abre else "sesion"
 phi = lambda x: np.exp(-0.5 * x * x) / np.sqrt(2.0 * np.pi)
-txt = lambda m: f"{m:.0f} min" if m < 120 else (f"{m / 60:.1f} h" if m < 2880 else f"{m / 1440:.1f} días")
-sd = lambda x: f"{'+' if x >= 0 else '-'}${abs(x):.2f}"
+txt = lambda m: f"{m:.0f} min" if m < 120 else (f"{m / 60:.1f} h" if m < 2880 else f"{m / 1440:.1f} days")
 def fm(x):
  a = abs(x)
  if a >= 1e6: return f"{x / 1e6:+.1f}M"
@@ -83,7 +81,6 @@ def num(x):
   v = float(x)
   return v if np.isfinite(v) else None
  except (TypeError, ValueError): return None
-fk = lambda k, v: f"${k:g}{'C' if v > 0 else 'P'} ({fm(v)})"
 def descargar(tk):
  url = f"https://cdn.cboe.com/api/global/delayed_quotes/options/{SYM.get(tk, tk)}.json"
  err = None
@@ -148,14 +145,6 @@ def iv_spot(K, DTE, IVU, s_ref):
  w = (s_ref - k0) / (k1 - k0)
  var = (1.0 - w) * (u[lo] ** 2) + w * (u[hi] ** 2)
  return float(np.sqrt(var)) if var > 0 else None
-def cum_var(u, c1=2.0, t1=0.06, c2=1.0, t2=0.10):
- u = min(max(u, 0.0), 1.0)
- g = lambda x: x + c1 * t1 * (1.0 - np.exp(-x / t1)) + c2 * t2 * (np.exp(-(1.0 - x) / t2) - np.exp(-1.0 / t2))
- return float(g(u) / g(1.0))
-def amplitud(spot, iv, ahora, abre, cierra):
- if iv is None or abre is None or cierra is None or ahora >= cierra: return None
- f = 0.0 if ahora < abre else cum_var((ahora - abre).total_seconds() / (cierra - abre).total_seconds())
- return float(spot * iv / np.sqrt(252.0) * np.sqrt(max(1.0 - f, 1e-9)))
 def muros(ks, gc, gp):
  if gc.max() > 0 and gp.max() > 0:
   ic, ip = int(np.argmax(gc)), int(np.argmax(gp))
@@ -172,24 +161,17 @@ def muros(ks, gc, gp):
    if mejor is None or cand[0] > mejor[0]: mejor = cand
   return (mejor[1], mejor[2]) if mejor is not None else (None, None)
  return (float(ks[np.argmax(gc)]) if gc.max() > 0 else None), (float(ks[np.argmax(gp)]) if gp.max() > 0 else None)
-def strat(net, spot, base, s1, cw, pw, oi_k, vol_k, iv):
- if iv is None: return None
- lv = [x for x in (oi_k, vol_k) if x is not None]
- if cw is not None:
-  mx = max([cw] + lv)
-  if iv <= 0.20 and spot >= mx: return ("SHORT", "bounce", mx)
-  if 0.225 <= iv <= 0.25 and spot >= mx: return ("LONG", "breakout", mx)
- if pw is not None:
-  mn = min([pw] + lv)
-  if 0.20 <= iv <= 0.225 and spot <= mn: return ("SHORT", "breakdown", mn)
-  if iv >= 0.25 and spot <= mn: return ("LONG", "bounce", mn)
- return None
-def sltp(entry, side, iv):
- if iv is None or not np.isfinite(iv) or iv <= 0: return entry, entry, 0.0, 0.0
+def strat(net, spot, cw, pw, iv, mx, mn):
+ if iv is None or mx is None or mn is None: return None
+ lo = cw is not None and mx > cw
+ sh = pw is not None and mn < pw
+ if lo and sh: return None
  k = 0 if iv < IV_T1 else (1 if iv < IV_T2 else 2)
- a, b = SL_P[k], TP_P[k]
- if side == "SHORT": return entry * (1 + a), entry * (1 - b), a, b
- return entry * (1 - a), entry * (1 + b), a, b
+ slp = SL_P[k]
+ tpp = slp * (2.0 if net < 0 else 1.0)
+ if lo: return ("LONG", spot, slp, tpp)
+ if sh: return ("SHORT", spot, slp, tpp)
+ return None
 def pcs(v, base, s1):
  if not base: return ""
  parts = [f"{(v / base - 1) * 100:+.2f}%"]
@@ -201,7 +183,7 @@ def calcular_gex(tk, ahora):
  dd = p["data"]
  spot, ops = num(dd["current_price"]), dd["options"]
  if spot is None or spot <= 0 or not ops:
-  log(f"Datos de Cboe inválidos para {tk}.")
+  log(f"Invalid Cboe data for {tk}.")
   return None
  mx, mn = [x if x is not None and x > 0 else None for x in (num(dd.get("high")), num(dd.get("low")))]
  if mx is not None and mn is not None and mn > mx: mx = mn = None
@@ -223,13 +205,13 @@ def calcular_gex(tk, ahora):
   if oi is None or oi <= 0: continue
   P.append((exp, m.group("root"), cache[exp], ec, stk, iv, oi) + tuple(np.nan if x is None else x for x in (num(o.get(k)) for k in ("gamma", "delta", "bid", "ask"))))
  if not P:
-  log(f"No hay contratos válidos para {tk}.")
+  log(f"No valid contracts for {tk}.")
   return None
  dtes = sorted({x[2] for x in P})
  el = [x for x in dtes if x <= TDTE] or [min(dtes, key=lambda x: (abs(x - TDTE), x))]
  sel = [x for x in P if x[2] in el]
  if not any(x[3] for x in sel) or all(x[3] for x in sel):
-  log(f"Datos incoherentes (calls/puts) para {tk}.")
+  log(f"Incoherent data (calls/puts) for {tk}.")
   return None
  d0, d1 = min(x[2] for x in sel), max(x[2] for x in sel)
  rd = f"{d0}" if d0 == d1 else f"{d0}-{d1}"
@@ -249,7 +231,7 @@ def calcular_gex(tk, ahora):
   TM[gi] = t if (t is not None and 1e-6 < t < 0.1) else max(int(DTE[mk][0]), 0.5) / 252.0
  S_ = IVU * np.sqrt(np.array([TM[g] for g in GRP]))
  if not (np.isfinite(S_).all() and (S_ > 0).all()):
-  log(f"Datos corruptos (IV/T) en {tk}.")
+  log(f"Corrupted data (IV/T) in {tk}.")
   return None
  def gm(pr):
   q = np.asarray(pr, dtype=float)
@@ -258,6 +240,7 @@ def calcular_gex(tk, ahora):
   q = np.asarray(pr, dtype=float)
   return (gm(q) * (OI * SG * MULT)[None, :]).sum(axis=1) * q ** 2 * PCT
  gi_ = gm([s_ref])[0] * OI * SG * (MULT * s_ref ** 2 * PCT)
+ net = float(gi_.sum())
  ks = np.unique(K)
  ik, ec = np.searchsorted(ks, K), SG > 0
  gc, gn = np.zeros(len(ks)), np.zeros(len(ks))
@@ -265,9 +248,6 @@ def calcular_gex(tk, ahora):
  np.add.at(gn, ik[~ec], gi_[~ec])
  gp = -gn
  cw, pw = muros(ks, gc, gp)
- gn_ = gc - gp
- i0 = int(np.argmax(np.abs(gn_))) if len(gn_) else None
- ok_oi = i0 is not None and abs(gn_[i0]) > 0
  iv_map = {(float(k), int(g)): float(u) for k, g, u in zip(K, GRP, IVU)}
  gvn = {}
  for dte_v, ec_v, kv, iv_v, vol_v, gkey_v in V:
@@ -281,7 +261,8 @@ def calcular_gex(tk, ahora):
   if np.isfinite(gv): gvn[kv] = gvn.get(kv, 0.0) + gv
  vk = max(gvn, key=lambda k: abs(gvn[k])) if gvn else None
  vv = gvn[vk] if vk is not None and abs(gvn[vk]) > 0 else 0.0
- nt = lambda i: float(gc[i] - gp[i])
+ ncw = float(gc[int(np.searchsorted(ks, cw))] - gp[int(np.searchsorted(ks, cw))]) if cw is not None else None
+ npw = float(gc[int(np.searchsorted(ks, pw))] - gp[int(np.searchsorted(ks, pw))]) if pw is not None else None
  flip = None
  if len(ks) > 1:
   v = curva(ks)
@@ -301,89 +282,64 @@ def calcular_gex(tk, ahora):
  ret = (ahora - ts).total_seconds() / 60 if ts is not None else None
  fresco = ret is not None and ret <= RMAX and (abre is None or ts >= abre)
  pre = abre is not None and ahora < abre
- amp = amplitud(spot, iv_s, ahora, abre, cierra) if (fresco or pre) else None
- prev = num(dd.get("prev_day_close"))
- if prev is None or prev <= 0:
-  ch, pc = num(dd.get("price_change")), num(dd.get("price_change_percent"))
-  prev = spot - ch if ch is not None else (spot / (1 + pc / 100.0) if (pc is not None and pc > -100) else None)
- zc = None
- if fresco and prev is not None and iv_s is not None and prev > 0 and abs(spot / prev - 1) <= 0.5: zc = (spot - prev, (spot / prev - 1) * 100.0, (spot - prev) / (spot * iv_s / np.sqrt(252.0)))
  ap = num(dd.get("open")) if not pre else None
  if ap is not None and (ap <= 0 or abs(spot / ap - 1) > 0.5): ap = None
  base = ap if ap is not None else spot
- s1 = base * iv_s / np.sqrt(252.0) if iv_s is not None and iv_s > 0 else None
- oi_k = float(ks[i0]) if ok_oi else None
- vol_k = vk if vv != 0 else None
- st = strat(float(gi_.sum()), spot, base, s1, cw, pw, oi_k, vol_k, iv_s)
- if st is not None:
-  side, kind, entry = st
-  sl, tp, a, b = sltp(entry, side, iv_s)
-  st = (side, kind, entry, sl, tp, a, b)
- return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "cw": cw, "pw": pw, "ncw": nt(int(np.searchsorted(ks, cw))) if cw is not None else None, "npw": nt(int(np.searchsorted(ks, pw))) if pw is not None else None, "flip": flip, "net": float(gi_.sum()), "ret": ret, "fresco": fresco, "amp": amp, "ts": ts, "zc": zc, "ap": ap, "base": base, "s1": s1, "sen": st, "oi": (float(ks[i0]), float(gn_[i0])) if ok_oi else None, "vol": (vk, vv) if vv != 0 else None}
+ s1 = base * iv_s / np.sqrt(252.0) if (iv_s is not None and iv_s > 0) else None
+ st = strat(net, spot, cw, pw, iv_s, mx, mn) if (fresco and not pre) else None
+ return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "cw": cw, "pw": pw, "ncw": ncw, "npw": npw,
+   "flip": flip, "net": net, "ret": ret, "fresco": fresco, "ts": ts, "ap": ap, "base": base, "s1": s1,
+   "vk": vk, "vv": vv, "st": st}
 def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
- if plan: L = ["<b>GEX Monitor v2.8 · PLAN PRE-APERTURA</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Niveles con el cierre del {max(fd):%Y-%m-%d}" if fd else "Niveles con el último cierre", ""]
- else: L = ["<b>GEX Monitor v2.8</b>", f"Día: {ahora_ny:%Y-%m-%d}", f"Hora: {ahora_ny:%H:%M} NY", ""]
+ if plan: L = ["<b>GEX Monitor v3.0 · PRE-OPEN PLAN</b>", f"Day: {ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
+ else: L = ["<b>GEX Monitor v3.0</b>", f"Day: {ahora_ny:%Y-%m-%d}", f"Time: {ahora_ny:%H:%M} NY", ""]
  disp = False
  for r in res:
-  base, s1 = r["base"], r["s1"]
-  b = "--------------------\n" f"<b>{r['t']} DTE: {r['dte']}</b>\n"
-  if r["ap"] is not None: b += f"Open ${r['ap']:.2f}\n"
-  if r["iv"] is not None: b += f"IV {r['iv'] * 100:.1f}%\n"
-  if r["mx"] is not None and r["mn"] is not None: b += f"1D ${r['mn']:.2f} / ${r['mx']:.2f} ({(r['mx'] / r['mn'] - 1) * 100:.2f}%)\n"
+  base, s1, cw, pw, ncw, npw, vk, vv = r["base"], r["s1"], r["cw"], r["pw"], r["ncw"], r["npw"], r["vk"], r["vv"]
   em = "🟢" if r["net"] > 0 else ("🔴" if r["net"] < 0 else "⚪")
+  b = "--------------------\n" f"<b>{r['t']}</b> · DTE: {r['dte']}\n"
+  if r["ap"] is not None: b += f"Open: ${r['ap']:.2f}\n"
+  if r["iv"] is not None: b += f"IV: {r['iv'] * 100:.1f}%\n"
+  if r["mx"] is not None and r["mn"] is not None: b += f"1D: ${r['mn']:.2f} / ${r['mx']:.2f} ({(r['mx'] / r['mn'] - 1) * 100:.2f}%)\n"
   b += f"\n{em} NET GEX: {gs(r['net'])}\n\n"
   rows = []
-  if r["cw"] is not None:
-   l = f"🟩 Call: {px(r['cw'])} ({pcs(r['cw'], base, s1)})"
-   if r["ncw"] is not None:
-    l += f" {gs(r['ncw'])}"
-    if r["ncw"] < 0: l += " ⚠️"; disp = True
-   rows.append((r["cw"], 3, l))
-  rows.append((r["spot"], 2, f"🟧 Spot: {px(r['spot'])} ({pcs(r['spot'], base, s1)})"))
-  if r["pw"] is not None:
-   l = f"🟥 Put: {px(r['pw'])} ({pcs(r['pw'], base, s1)})"
-   if r["npw"] is not None:
-    l += f" {gs(r['npw'])}"
-    if r["npw"] > 0: l += " ⚠️"; disp = True
-   rows.append((r["pw"], 0, l))
+  drop_cw = vv != 0 and vk == cw and ncw is not None and abs(vv) >= abs(ncw)
+  drop_pw = vv != 0 and vk == pw and npw is not None and abs(vv) >= abs(npw)
+  drop_vol = vv != 0 and ((vk == cw and ncw is not None and abs(ncw) > abs(vv)) or (vk == pw and npw is not None and abs(npw) > abs(vv)))
+  if cw is not None and not drop_cw:
+   l = f"🟩 Call (OI): {px(cw)} ({pcs(cw, base, s1)})"
+   if ncw is not None:
+    l += f" {gs(ncw)}"
+    if ncw < 0: l += " ⚠️"; disp = True
+   rows.append((cw, 3, l))
+  rows.append((r["spot"], 2, f"🟧 Spot:      {px(r['spot'])} ({pcs(r['spot'], base, s1)})"))
+  if pw is not None and not drop_pw:
+   l = f"🟥 Put (OI):  {px(pw)} ({pcs(pw, base, s1)})"
+   if npw is not None:
+    l += f" {gs(npw)}"
+    if npw > 0: l += " ⚠️"; disp = True
+   rows.append((pw, 0, l))
   if r["flip"] is not None:
-   rows.append((r["flip"], 1, f"🟦 Flip: {px(r['flip'])} ({pcs(r['flip'], base, s1)})"))
+   rows.append((r["flip"], 1, f"🟦 Flip:      {px(r['flip'])} ({pcs(r['flip'], base, s1)})"))
+  if vv != 0 and not drop_vol:
+   vside = "🟩 Call (Vol):" if vv > 0 else "🟥 Put (Vol): "
+   rows.append((vk, 4, f"{vside} {px(vk)} ({pcs(vk, base, s1)}) {gs(vv)}"))
   rows.sort(key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
-  if r["vol"]:
-   k, v = r["vol"]
-   vside = "🟩 Call:" if v > 0 else "🟥 Put:"
-   vline = f"{vside} {px(k)} ({pcs(k, base, s1)}) {gs(v)}"
-   drop = []
-   best_mag = abs(v)
-   if k == r["cw"] and r["ncw"] is not None:
-    drop.append((r["cw"], 3))
-    if abs(r["ncw"]) > best_mag:
-     best_mag = abs(r["ncw"])
-     vline = [x[2] for x in rows if x[0] == r["cw"] and x[1] == 3][0]
-   if k == r["pw"] and r["npw"] is not None:
-    drop.append((r["pw"], 0))
-    if abs(r["npw"]) > best_mag:
-     best_mag = abs(r["npw"])
-     vline = [x[2] for x in rows if x[0] == r["pw"] and x[1] == 0][0]
-   fr = [x for x in rows if (x[0], x[1]) not in drop]
-   vrows = [x[2] for x in fr if x[0] is not None and x[0] > k]
-   orows = [x[2] for x in fr if x[0] is None or x[0] <= k]
-   b += "\nVolume:\n\n" + ("\n".join(vrows) + "\n" if vrows else "") + vline + "\n"
-   if orows:
-    b += "\nOI:\n\n" + "\n".join(orows) + "\n"
-  else:
-   b += "\nOI:\n\n" + "\n".join(x[2] for x in rows) + "\n"
-  if r["sen"]:
-   side, kind, entry, sl, tp, a, bb = r["sen"]
-   op = ">" if (side, kind) in {("SHORT", "bounce"), ("LONG", "breakout")} else "<"
-   b += f"\n🎯 STRATEGY\n{side} ({kind}) {op} {px(entry)}\nSL {px(sl)} ({a * 100:.1f}%) · TP {px(tp)} ({bb * 100:.1f}%) · RR 1:{bb / a:.0f}\n"
-  if not r["fresco"] and not plan: b += f"\n⚠️ Dato no actualizado (retraso {txt(r['ret']) if r['ret'] is not None else '?'})\n"
+  b += "\n".join(x[2] for x in rows) + "\n"
+  if r["st"] is not None:
+   side, entry, slp, tpp = r["st"]
+   sl = entry * (1 - slp) if side == "LONG" else entry * (1 + slp)
+   tp = entry * (1 + tpp) if side == "LONG" else entry * (1 - tpp)
+   op = ">" if side == "LONG" else "<"
+   b += f"\n🎯 <b>{side}</b> · Spot {op} {px(entry)}\nSL {px(sl)} ({slp * 100:.1f}%) · TP {px(tp)} ({tpp * 100:.1f}%) · RR 1:{tpp / slp:.0f}\n"
+  if not r["fresco"] and not plan:
+   b += f"⚠️ Stale data (delay {txt(r['ret']) if r['ret'] is not None else '?'})\n"
   L.append(b)
- if sin: L.append(f"⚠️ Sin datos actualizados: {', '.join(sin)}\n")
- if disp: L.append("⚠️ Muro disputado: en ese strike domina el lado contrario.")
+ if sin: L.append(f"⚠️ No fresh data: {', '.join(sin)}\n")
+ if disp: L.append("⚠️ Disputed wall: opposite side dominates that strike.")
  return "\n".join(L).strip()
 def partes(m, n=4000):
  bl = m.split("--------------------\n")
@@ -402,7 +358,7 @@ def enviar(m):
     requests.post(url, json={"chat_id": CHAT_ID, "text": parte, "parse_mode": "HTML", "disable_web_page_preview": True}, timeout=20).raise_for_status()
     break
    except requests.RequestException as e:
-    log(f"Error Telegram (intento {i + 1}): {e}")
+    log(f"Telegram error ({i + 1}): {e}")
     if i == 2: return False
     time.sleep(2 * (i + 1))
  return True
@@ -412,7 +368,7 @@ def main():
  estado = estado_sesion(ahora)
  plan = estado == "pre"
  if SOLO_SESION and estado not in ("sesion", "pre") and not forzar:
-  log(f"Sesión NY en estado '{estado}'. Se omite envío.")
+  log(f"NY session '{estado}'. Skipping send.")
   return
  res, sin = [], []
  for i, t in enumerate(TICKERS):
@@ -421,20 +377,20 @@ def main():
   else: res.append(r)
   if i < len(TICKERS) - 1: time.sleep(1.5)
  if not res:
-  log("Sin resultados válidos de Cboe.")
+  log("No valid Cboe data.")
   sys.exit(1)
  if not forzar and not plan:
   fr = [r for r in res if r["fresco"]]
   sin += [r["t"] for r in res if not r["fresco"]]
   if not fr:
-   log("Datos de Cboe no actualizados. Se omite envío.")
+   log("Stale Cboe data. Skipping send.")
    return
   res = fr
- if sin: log(f"Sin datos actualizados para: {', '.join(sin)}")
+ if sin: log(f"No fresh data for: {', '.join(sin)}")
  m = mensaje(res, ahora, sin, plan)
- if m and enviar(m): log(f"Reporte enviado a {CHAT_ID} ({len(res)} tickers).")
+ if m and enviar(m): log(f"Report sent to {CHAT_ID} ({len(res)} tickers).")
  else:
-  log("No se pudo enviar el reporte a Telegram.")
+  log("Failed to send report to Telegram.")
   sys.exit(1)
 if __name__ == "__main__":
  main()
