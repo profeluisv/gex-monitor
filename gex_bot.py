@@ -1,4 +1,4 @@
-# GEX MONITOR v3.2 - GitHub Actions + Telegram (HTML)
+# GEX MONITOR v3.3 - GitHub Actions + Telegram (HTML)
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -296,10 +296,14 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
  if plan:
-  L = ["<b>GEX Monitor v3.2 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
+  L = ["<b>GEX Monitor v3.3 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
  else:
-  L = ["<b>GEX Monitor v3.2</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
+  L = ["<b>GEX Monitor v3.3</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
  disp = False
+ def fila(em, lab, v, base, s1, g=None, warn=False):
+  t = f"{lab:<5} {px(v):>7}  {pcs(v, base, s1):<12}"
+  if g is not None: t += f" {g}"
+  return f"{em} <code>{esc(t)}</code>" + (" ⚠️" if warn else "")
  for r in res:
   base, s1, cw, pw, ncw, npw, vk, vv = r["base"], r["s1"], r["cw"], r["pw"], r["ncw"], r["npw"], r["vk"], r["vv"]
   em = "🟢" if r["net"] > 0 else ("🔴" if r["net"] < 0 else "⚪")
@@ -313,25 +317,20 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   drop_pw = vv != 0 and vk == pw and npw is not None and abs(vv) >= abs(npw)
   drop_vol = vv != 0 and ((vk == cw and ncw is not None and abs(ncw) > abs(vv)) or (vk == pw and npw is not None and abs(npw) > abs(vv)))
   if cw is not None and not drop_cw:
-   l = f"🟩 C (OI):  {px(cw):>6} ({pcs(cw, base, s1)})"
-   if ncw is not None:
-    l += f" {gs(ncw)}"
-    if ncw < 0: l += " ⚠️"; disp = True
-   rows.append((cw, 3, l))
-  rows.append((r["spot"], 2, f"🟧 S:      {px(r['spot']):>6} ({pcs(r['spot'], base, s1)})"))
+   w = ncw is not None and ncw < 0
+   if w: disp = True
+   rows.append((cw, 3, fila("🟩", "C OI", cw, base, s1, gs(ncw) if ncw is not None else None, w)))
+  rows.append((r["spot"], 2, fila("🟧", "S", r["spot"], base, s1)))
   if pw is not None and not drop_pw:
-   l = f"🟥 P (OI):  {px(pw):>6} ({pcs(pw, base, s1)})"
-   if npw is not None:
-    l += f" {gs(npw)}"
-    if npw > 0: l += " ⚠️"; disp = True
-   rows.append((pw, 0, l))
+   w = npw is not None and npw > 0
+   if w: disp = True
+   rows.append((pw, 0, fila("🟥", "P OI", pw, base, s1, gs(npw) if npw is not None else None, w)))
   if r["flip"] is not None:
-   rows.append((r["flip"], 1, f"🟦 F:      {px(r['flip']):>6} ({pcs(r['flip'], base, s1)})"))
+   rows.append((r["flip"], 1, fila("🟦", "F", r["flip"], base, s1)))
   if vv != 0 and not drop_vol:
-   vside = "🟩 C (Vol):" if vv > 0 else "🟥 P (Vol):"
-   rows.append((vk, 4, f"{vside} {px(vk):>6} ({pcs(vk, base, s1)}) {gs(vv)}"))
+   rows.append((vk, 4, fila("🟩" if vv > 0 else "🟥", "C Vol" if vv > 0 else "P Vol", vk, base, s1, gs(vv))))
   rows.sort(key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
-  b += "<pre>" + "\n".join(esc(x[2]) for x in rows) + "</pre>\n"
+  b += "\n".join(x[2] for x in rows) + "\n"
   if r["st"] is not None:
    side, entry, slp, tpp = r["st"]
    sl = entry * (1 - slp) if side == "LONG" else entry * (1 + slp)
@@ -339,7 +338,7 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
    op = "&gt;" if side == "LONG" else "&lt;"
    b += f"\n🎯 <b>{side}</b> · Spot {op} {px(entry)}\nSL {px(sl)} ({slp * 100:.1f}%) · TP {px(tp)} ({tpp * 100:.1f}%) · RR 1:{tpp / slp:.0f}\n"
   if not r["fresco"] and not plan:
-   b += f"⚠️ Stale data (delay {txt(r['ret']) if r['ret'] is not None else '?'})\n"
+   b += f"\n⚠️ Stale data (delay {txt(r['ret']) if r['ret'] is not None else '?'})\n"
   L.append(b)
  if sin: L.append(f"⚠️ No fresh data: {', '.join(sin)}\n")
  if disp: L.append("⚠️ Disputed wall: opposite side dominates that strike.")
