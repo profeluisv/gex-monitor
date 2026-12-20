@@ -1,4 +1,4 @@
-# GEX MONITOR v3.4 - GitHub Actions + Telegram (HTML)
+# GEX MONITOR v3.5 - GitHub Actions + Telegram (HTML)
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -11,8 +11,7 @@ CHAT_ID = "@gex_monitor"
 SOLO_SESION = True
 TZ = "America/New_York"
 MULT, PCT, RMAX, IV_MAX, ZC, TMIN = 100, 0.01, 45, 3.0, 2.0, 1.0 / (252.0 * 6.5)
-IV_T1, IV_T2 = 0.15, 0.30
-SL_P = (0.01, 0.02, 0.04)
+SL_PCT = 0.01
 SYM = {"SPX": "_SPX", "NDX": "_NDX"}
 ROOTS = {"SPX": {"SPX", "SPXW"}, "NDX": {"NDX", "NDXP"}}
 OCC = re.compile(r"^(?P<root>[A-Z]{1,6}\d?)(?P<date>\d{6})(?P<cp>[CP])(?P<strike>\d{8})$")
@@ -161,13 +160,12 @@ def muros(ks, gc, gp):
    if mejor is None or cand[0] > mejor[0]: mejor = cand
   return (mejor[1], mejor[2]) if mejor is not None else (None, None)
  return (float(ks[np.argmax(gc)]) if gc.max() > 0 else None), (float(ks[np.argmax(gp)]) if gp.max() > 0 else None)
-def strat(net, spot, cw, pw, iv, mx, mn):
- if iv is None or mx is None or mn is None: return None
+def strat(net, spot, cw, pw, mx, mn):
+ if mx is None or mn is None: return None
  lo = cw is not None and mx > cw
  sh = pw is not None and mn < pw
  if lo and sh: return None
- k = 0 if iv < IV_T1 else (1 if iv < IV_T2 else 2)
- slp = SL_P[k]
+ slp = SL_PCT
  tpp = slp * (2.0 if net < 0 else 1.0)
  if lo: return ("LONG", spot, slp, tpp)
  if sh: return ("SHORT", spot, slp, tpp)
@@ -286,7 +284,7 @@ def calcular_gex(tk, ahora):
  if ap is not None and (ap <= 0 or abs(spot / ap - 1) > 0.5): ap = None
  base = ap if ap is not None else spot
  s1 = base * iv_s / np.sqrt(252.0) if (iv_s is not None and iv_s > 0) else None
- st = strat(net, spot, cw, pw, iv_s, mx, mn) if (fresco and not pre) else None
+ st = strat(net, spot, cw, pw, mx, mn) if (fresco and not pre) else None
  return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "cw": cw, "pw": pw, "ncw": ncw, "npw": npw,
    "flip": flip, "net": net, "ret": ret, "fresco": fresco, "ts": ts, "ap": ap, "base": base, "s1": s1,
    "vk": vk, "vv": vv, "st": st}
@@ -296,9 +294,9 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
  if plan:
-  L = ["<b>GEX Monitor v3.4 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
+  L = ["<b>GEX Monitor v3.5 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
  else:
-  L = ["<b>GEX Monitor v3.4</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
+  L = ["<b>GEX Monitor v3.5</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
  disp = False
  def fila(em, lab, v, base, s1, g=None, warn=False):
   t = f"{lab:<5}{px(v):>5} {pcs(v, base, s1):<12}"
