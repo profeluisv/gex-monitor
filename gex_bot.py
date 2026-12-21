@@ -1,4 +1,4 @@
-# GEX MONITOR v3.7 - GitHub Actions + Telegram (HTML)
+# GEX MONITOR v3.8 - GitHub Actions + Telegram (HTML)
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -155,16 +155,26 @@ def muros(ks, gc, gp):
    if mejor is None or cand[0] > mejor[0]: mejor = cand
   return (mejor[1], mejor[2]) if mejor is not None else (None, None)
  return (float(ks[np.argmax(gc)]) if gc.max() > 0 else None), (float(ks[np.argmax(gp)]) if gp.max() > 0 else None)
-def niveles_strat(cw, ncw, pw, npw, vk, vv):
- cands_long = []
- if cw is not None and ncw is not None and ncw > 0: cands_long.append(cw)
- if vk is not None and vv > 0: cands_long.append(vk)
- call_lvl = max(cands_long) if cands_long else None
- cands_short = []
- if pw is not None and npw is not None and npw < 0: cands_short.append(pw)
- if vk is not None and vv < 0: cands_short.append(vk)
- put_lvl = min(cands_short) if cands_short else None
- return call_lvl, put_lvl
+def lados(ks, gc, gp, cw, pw, gvn):
+ nt = lambda k: float(gc[int(np.searchsorted(ks, k))] - gp[int(np.searchsorted(ks, k))])
+ vc = max(((k, v) for k, v in gvn.items() if v > 0), key=lambda x: x[1], default=None)
+ vp = min(((k, v) for k, v in gvn.items() if v < 0), key=lambda x: x[1], default=None)
+ def lista(oi_k, vo, arr):
+  d = {}
+  for k, n, t in ([(oi_k, nt(oi_k), "OI")] if oi_k is not None else []) + ([(vo[0], vo[1], "Vol")] if vo else []):
+   if k not in d or abs(n) > abs(d[k][0]):
+    d[k] = (n, t)
+  top = sorted(((k, n, t) for k, (n, t) in d.items()), key=lambda x: -abs(x[1]))
+  rest = [(float(ks[i]), nt(ks[i]), "OI") for i in np.argsort(-arr) if arr[i] > 0 and float(ks[i]) not in d]
+  return top + rest
+ cl, pl = lista(cw, vc, gc), lista(pw, vp, gp)
+ c, p = (cl[0] if cl else None), (pl[0] if pl else None)
+ if c and p and c[0] == p[0]:
+  if abs(c[1]) >= abs(p[1]):
+   p = next((x for x in pl if x[0] != c[0]), None)
+  else:
+   c = next((x for x in cl if x[0] != p[0]), None)
+ return c, p
 def strat(net, spot, call_lvl, put_lvl):
  lo = call_lvl is not None and spot > call_lvl
  sh = put_lvl is not None and spot < put_lvl
@@ -266,10 +276,7 @@ def calcular_gex(tk, ahora):
   if not (np.isfinite(tv) and tv > 0): continue
   gv = float(phi(np.log(s_ref / kv) / tv + 0.5 * tv) / (s_ref * tv)) * (MULT * s_ref ** 2 * PCT) * vol_v * (1.0 if ec_v else -1.0)
   if np.isfinite(gv): gvn[kv] = gvn.get(kv, 0.0) + gv
- vk = max(gvn, key=lambda k: abs(gvn[k])) if gvn else None
- vv = gvn[vk] if vk is not None and abs(gvn[vk]) > 0 else 0.0
- ncw = float(gc[int(np.searchsorted(ks, cw))] - gp[int(np.searchsorted(ks, cw))]) if cw is not None else None
- npw = float(gc[int(np.searchsorted(ks, pw))] - gp[int(np.searchsorted(ks, pw))]) if pw is not None else None
+ c, p = lados(ks, gc, gp, cw, pw, gvn)
  flip = None
  if len(ks) > 1:
   v = curva(ks)
@@ -293,18 +300,19 @@ def calcular_gex(tk, ahora):
  if ap is not None and (ap <= 0 or abs(spot / ap - 1) > 0.5): ap = None
  base = ap if ap is not None else spot
  s1 = base * iv_s / np.sqrt(252.0) if (iv_s is not None and iv_s > 0) else None
- call_lvl, put_lvl = niveles_strat(cw, ncw, pw, npw, vk, vv)
+ call_lvl = c[0] if c is not None and c[1] > 0 else None
+ put_lvl = p[0] if p is not None and p[1] < 0 else None
  st = strat(net, spot, call_lvl, put_lvl) if (fresco and not pre) else None
- return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "cw": cw, "pw": pw, "ncw": ncw, "npw": npw, "flip": flip, "net": net, "ret": ret, "fresco": fresco, "ts": ts, "ap": ap, "base": base, "s1": s1, "vk": vk, "vv": vv, "st": st}
+ return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "c": c, "p": p, "flip": flip, "net": net, "ret": ret, "fresco": fresco, "ts": ts, "ap": ap, "base": base, "s1": s1, "st": st}
 def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
- if plan: L = ["<b>GEX Monitor v3.7 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
- else: L = ["<b>GEX Monitor v3.7</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
+ if plan: L = ["<b>GEX Monitor v3.8 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
+ else: L = ["<b>GEX Monitor v3.8</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
  disp = False
  for r in res:
-  base, s1, cw, pw, ncw, npw, vk, vv = r["base"], r["s1"], r["cw"], r["pw"], r["ncw"], r["npw"], r["vk"], r["vv"]
+  base, s1, c, p = r["base"], r["s1"], r["c"], r["p"]
   em = "🟢" if r["net"] > 0 else ("🔴" if r["net"] < 0 else "⚪")
   b = "--------------------\n" f"<b>{esc(r['t'])}</b> · DTE: {r['dte']}\n"
   if r["ap"] is not None: b += f"Open: ${r['ap']:.2f}\n"
@@ -312,22 +320,17 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   if r["mx"] is not None and r["mn"] is not None: b += f"1D: ${r['mn']:.2f} / ${r['mx']:.2f} ({(r['mx'] / r['mn'] - 1) * 100:.2f}%)\n"
   b += f"\n{em} <b>NET GEX: {gs(r['net'])}</b>\n\n"
   rows = []
-  drop_cw = vv != 0 and vk == cw and ncw is not None and abs(vv) >= abs(ncw)
-  drop_pw = vv != 0 and vk == pw and npw is not None and abs(vv) >= abs(npw)
-  drop_vol = vv != 0 and ((vk == cw and ncw is not None and abs(ncw) > abs(vv)) or (vk == pw and npw is not None and abs(npw) > abs(vv)))
-  if cw is not None and not drop_cw:
-   w = ncw is not None and ncw < 0
+  if c is not None:
+   w = c[1] < 0
    if w: disp = True
-   rows.append((cw, 3, fila("🟩", "C OI", cw, base, s1, gs(ncw) if ncw is not None else None, w)))
+   rows.append((c[0], 3, fila("🟩", f"C {c[2]}", c[0], base, s1, gs(c[1]), w)))
   rows.append((r["spot"], 2, fila("🟧", "S", r["spot"], base, s1)))
-  if pw is not None and not drop_pw:
-   w = npw is not None and npw > 0
+  if p is not None:
+   w = p[1] > 0
    if w: disp = True
-   rows.append((pw, 0, fila("🟥", "P OI", pw, base, s1, gs(npw) if npw is not None else None, w)))
+   rows.append((p[0], 0, fila("🟥", f"P {p[2]}", p[0], base, s1, gs(p[1]), w)))
   if r["flip"] is not None:
    rows.append((r["flip"], 1, fila("🟦", "F", r["flip"], base, s1)))
-  if vv != 0 and not drop_vol:
-   rows.append((vk, 4, fila("🟩" if vv > 0 else "🟥", "C Vol" if vv > 0 else "P Vol", vk, base, s1, gs(vv))))
   rows.sort(key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
   b += "\n".join(x[2] for x in rows) + "\n"
   if r["st"] is not None:
