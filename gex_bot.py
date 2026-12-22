@@ -1,4 +1,4 @@
-# GEX MONITOR v3.9 - GitHub Actions + Telegram (HTML)
+# GEX MONITOR v4.0 - GitHub Actions + Telegram (HTML)
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -180,12 +180,34 @@ def lados(ks, gc, gp, cw, pw, gvn):
   else:
    c = next((x for x in cl if x[0] != p[0]), None)
  return c, p
-def strat(net, spot, ap, s1):
- if ap is None or not s1:
+def rango(tk, hoy):
+ try:
+  r = SES.get(f"https://cdn.cboe.com/api/global/delayed_quotes/charts/intraday/{SYM.get(tk, tk)}.json", headers=H, timeout=30)
+  r.raise_for_status()
+  hs, ls, fin = [], [], False
+  for b in r.json()["data"]:
+   t = pd.Timestamp(b["datetime"])
+   if t.tzinfo is not None:
+    t = t.tz_convert("America/New_York")
+   if t.date() != hoy:
+    continue
+   q = b.get("price") or b
+   h, l = num(q.get("high")), num(q.get("low"))
+   hm = t.hour * 100 + t.minute
+   if hm > 1030:
+    fin = True
+   elif hm >= 930 and h and l and h > 0 and l > 0:
+    hs.append(h)
+    ls.append(l)
+  return (max(hs), min(ls)) if fin and hs else None
+ except Exception as e:
+  log(f"Intraday error {tk}: {e}")
+def strat(net, spot, rng):
+ if rng is None or net >= 0:
   return None
- up, dn = ap + 0.5 * s1, ap - 0.5 * s1
- if net < 0 and spot > up: return ("SHORT", spot, SL_PCT, 2.0 * SL_PCT, up)
- if net > 0 and spot < dn: return ("LONG", spot, SL_PCT, SL_PCT, dn)
+ hi, lo = rng
+ if spot > hi: return ("LONG", spot, SL_PCT, 2.0 * SL_PCT, hi)
+ if spot < lo: return ("SHORT", spot, SL_PCT, 2.0 * SL_PCT, lo)
  return None
 def pcs(v, base, s1):
  if not base: return ""
@@ -298,19 +320,20 @@ def calcular_gex(tk, ahora):
  if ap is not None and (ap <= 0 or abs(spot / ap - 1) > 0.5): ap = None
  base = ap if ap is not None else spot
  s1 = base * iv_s / np.sqrt(252.0) if (iv_s is not None and iv_s > 0) else None
- st = strat(net, spot, ap, s1) if (fresco and not pre) else None
+ rng = rango(tk, hoy) if (fresco and not pre) else None
+ st = strat(net, spot, rng)
  return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "c": c, "p": p,
    "flip": flip, "net": net, "ret": ret, "fresco": fresco, "ts": ts, "ap": ap, "base": base, "s1": s1,
-   "st": st}
+   "st": st, "rng": rng}
 def esc(s): return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
  if plan:
-  L = ["<b>GEX Monitor v3.9 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
+  L = ["<b>GEX Monitor v4.0 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
  else:
-  L = ["<b>GEX Monitor v3.9</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
+  L = ["<b>GEX Monitor v4.0</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
  disp = False
  def fila(em, lab, v, base, s1, g=None, warn=False):
   t = f"{lab:<5}{px(v):>5} {pcs(v, base, s1):<12}"
@@ -323,6 +346,7 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   if r["ap"] is not None: b += f"Open: ${r['ap']:.2f}\n"
   if r["iv"] is not None: b += f"IV: {r['iv'] * 100:.1f}%\n"
   if r["mx"] is not None and r["mn"] is not None: b += f"1D: ${r['mn']:.2f} / ${r['mx']:.2f} ({(r['mx'] / r['mn'] - 1) * 100:.2f}%)\n"
+  if r["rng"]: b += f"9:30-10:30: ${r['rng'][1]:.2f} / ${r['rng'][0]:.2f}\n"
   b += f"\n{em} <b>NET GEX: {gs(r['net'])}</b>\n\n"
   rows = []
   if c is not None:
@@ -342,7 +366,7 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
    side, entry, slp, tpp, lvl = r["st"]
    sl = entry * (1 - slp) if side == "LONG" else entry * (1 + slp)
    tp = entry * (1 + tpp) if side == "LONG" else entry * (1 - tpp)
-   op = "&gt;" if side == "SHORT" else "&lt;"
+   op = "&gt;" if side == "LONG" else "&lt;"
    b += f"\n🎯 <b>{side}</b> · Spot {op} {lvl:.2f}\nSL {px(sl)} ({slp * 100:.1f}%) · TP {px(tp)} ({tpp * 100:.1f}%) · RR 1:{tpp / slp:.0f}\n"
   if not r["fresco"] and not plan:
    b += f"\n⚠️ Stale data (delay {txt(r['ret']) if r['ret'] is not None else '?'})\n"
