@@ -331,9 +331,9 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
  if plan:
-  L = ["<b>GEX Monitor v4.0 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
+  L = ["<b>GEX Monitor v4.1 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
  else:
-  L = ["<b>GEX Monitor v4.0</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
+  L = ["<b>GEX Monitor v4.1</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
  disp = False
  def fila(em, lab, v, base, s1, g=None, warn=False):
   t = f"{lab:<5}{px(v):>5} {pcs(v, base, s1):<12}"
