@@ -1,4 +1,4 @@
-# GEX MONITOR v4.0 - GitHub Actions + Telegram (HTML)
+# GEX MONITOR v4.1 - GitHub Actions + Telegram (HTML)
 import re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -345,8 +345,8 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   b = "--------------------\n" f"<b>{esc(r['t'])}</b> · DTE: {r['dte']}\n"
   if r["ap"] is not None: b += f"Open: ${r['ap']:.2f}\n"
   if r["iv"] is not None: b += f"IV: {r['iv'] * 100:.1f}%\n"
+  if r["rng"]: b += f"1H: ${r['rng'][1]:.2f} / ${r['rng'][0]:.2f}\n"
   if r["mx"] is not None and r["mn"] is not None: b += f"1D: ${r['mn']:.2f} / ${r['mx']:.2f} ({(r['mx'] / r['mn'] - 1) * 100:.2f}%)\n"
-  if r["rng"]: b += f"9:30-10:30: ${r['rng'][1]:.2f} / ${r['rng'][0]:.2f}\n"
   b += f"\n{em} <b>NET GEX: {gs(r['net'])}</b>\n\n"
   rows = []
   if c is not None:
@@ -361,7 +361,7 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   if r["flip"] is not None:
    rows.append((r["flip"], 1, fila("🟦", "F", r["flip"], base, s1)))
   rows.sort(key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
-  b += "\n".join(x[2] for x in rows) + "\n"
+  b += "\n\n".join(x[2] for x in rows) + "\n"
   if r["st"] is not None:
    side, entry, slp, tpp, lvl = r["st"]
    sl = entry * (1 - slp) if side == "LONG" else entry * (1 + slp)
