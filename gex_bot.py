@@ -440,8 +440,8 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   if g:
    for k, lab in ((2, "+2σ"), (1, "+1σ"), (0.5, "+0.5σ"), (-0.5, "-0.5σ"), (-1, "-1σ"), (-2, "-2σ")):
     v = base * math.exp(k * g["s1"])
-    rows.append((v, 1, gl(v), lab))
     ref.append((v, lab))
+    rows.append((v, 1, gl(v), lab + (f" {(v / base - 1) * 100:+.2f}%" if abs(k) == 1 else "")))
   if ok:
    rows.append((base, 1, gl(base), "Open"))
    ref.append((base, "Open"))
