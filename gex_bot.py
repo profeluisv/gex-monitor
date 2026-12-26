@@ -339,7 +339,7 @@ def g_scen(base, spot, s1, c, p, N=10000):
   out.append((e[0], e[1], pr, e[2], e[3], e[4], rr))
  out.sort(key=lambda x: -x[2])
  return out
- def calcular_gex(tk, ahora):
+def calcular_gex(tk, ahora):
  p = descargar(tk)
  if p is None: return None
  dd = p["data"]
