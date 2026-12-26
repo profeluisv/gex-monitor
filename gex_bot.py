@@ -24,7 +24,7 @@ GCACHE = {}
 GP = [0.0509, 0.0162, 0.0000, 0.1768, 0.8959, 6.7197]   # GJR-GARCH-t: mu, omega, alpha, gamma, beta, nu
 GP_FECHA = date(2026, 12, 24)                            # actualizar cada ~90 dias
 G_RHO_WIN, G_RHO0, G_W, G_REF = 1000, 0.68, 0.6, 1.28   # w VIX = 0.6, referencia 1.28
-G_UMB = [-35.2, 6.6, 76.6]                               # umbrales del semaforo                              # umbrales del semaforo
+G_UMB = [-35.2, 6.6, 76.6]                               # umbrales del semaforo
 G_T05, G_T1, G_T2 = (0.526, 0.514), (0.232, 0.262), (0.026, 0.058)   # toque (arriba, abajo)
 def log(m): print(f"[{pd.Timestamp.now(tz=TZ):%Y-%m-%d %H:%M:%S} NY] {m}", flush=True)
 def nth(y, m, wd, n):
@@ -301,8 +301,45 @@ def g_garch(tk, hoy, base):
  s1, s3, s5 = (g_sigma(p, v, rho, h) * fac for h in (1, 3, 5))
  log(f"GARCH {tk} cc={cc0:.2f}% vix={vix} fac={fac:.3f} s1={s1 * 100:.2f}%")
  return {"cc": cc, "prom": prom, "ratio": ratio, "sem": g_sem(ratio), "vix": vix, "rv": rv, "s1": s1, "s3": s3, "s5": s5}
-
-def calcular_gex(tk, ahora):
+def g_scen(base, spot, s1, c, p, N=10000):
+ if s1 is None or s1 <= 0 or spot is None: return None
+ up1, up05, up135 = base * math.exp(s1), base * math.exp(0.5 * s1), base * math.exp(1.35 * s1)
+ dn05 = base * math.exp(-0.5 * s1)
+ ent = []
+ if p is not None and c is not None:
+  ent.append(("LONG", "P", float(p[0]), float(c[0]), dn05))
+ ent.append(("SHORT", "+1s", up1, up05, up135))
+ if len(ent) < 2: return None
+ lv = np.array([e[2] for e in ent])
+ N, steps, dt = int(N), 390, 1.0 / 390
+ rng = np.random.default_rng()
+ z = rng.standard_normal((N, steps))
+ inc = (-0.5 * s1 * s1) * dt + s1 * math.sqrt(dt) * z
+ paths = spot * np.exp(np.cumsum(inc, axis=1))
+ assigned = -np.ones(N, dtype=int)
+ for j in range(N):
+  for t in range(steps):
+   v = paths[j, t]
+   done = False
+   for k in range(len(lv)):
+    if (lv[k] >= spot and v >= lv[k]) or (lv[k] < spot and v <= lv[k]):
+     assigned[j] = k
+     done = True
+     break
+   if done: break
+ hit = assigned[assigned >= 0]
+ if len(hit) == 0: return None
+ tot = len(hit)
+ out = []
+ for k, e in enumerate(ent):
+  pr = 100.0 * (hit == k).sum() / tot
+  risk = abs(e[2] - e[4])
+  rew = abs(e[3] - e[2])
+  rr = rew / risk if risk > 0 else 0
+  out.append((e[0], e[1], pr, e[2], e[3], e[4], rr))
+ out.sort(key=lambda x: -x[2])
+ return out
+ def calcular_gex(tk, ahora):
  p = descargar(tk)
  if p is None: return None
  dd = p["data"]
@@ -415,9 +452,15 @@ def calcular_gex(tk, ahora):
  except Exception as e:
   log(f"GARCH error {tk}: {e}")
   g = None
+ scen = None
+ try:
+  sig = g["s1"] if g else (s1 / base if s1 else None)
+  scen = g_scen(base, spot, sig, c, p)
+ except Exception as e:
+  log(f"Scen error {tk}: {e}")
  return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "c": c, "p": p,
    "flip": flip, "net": net, "ret": ret, "fresco": fresco, "ts": ts, "ap": ap, "base": base, "s1": s1,
-   "st": st, "rng": rng, "g": g}
+   "st": st, "rng": rng, "g": g, "scen": scen}
 def esc(s): return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
@@ -481,6 +524,12 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
    b += "\nWeek\n<code>" + esc("\n".join(wk)) + "</code>\n"
   else:
    b += "\nVolatility n/a (GARCH unavailable)\n"
+  if r.get("scen"):
+   sc = ["Scenarios (Monte Carlo, 10k paths)"]
+   for lado, tg, pr, entry_s, tp_s, sl_s, rr in r["scen"]:
+    sc.append(f"{'🟢' if lado == 'LONG' else '🔴'} {lado:<5} {pr:>3.0f}%  R:R 1:{rr:.1f}")
+    sc.append(f"Price {gl(entry_s)} → TP {gl(tp_s)}  SL {gl(sl_s)}")
+   b += "\n<code>" + esc("\n".join(sc)) + "</code>\n"
   if not r["fresco"] and not plan:
    b += f"\n⚠️ Stale data (delay {txt(r['ret']) if r['ret'] is not None else '?'})\n"
   L.append(b)
