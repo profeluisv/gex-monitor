@@ -300,7 +300,8 @@ def g_garch(tk, hoy, base):
  s1, s3, s5 = (g_sigma(p, v, rho, h) * fac for h in (1, 3, 5))
  log(f"GARCH {tk} cc={cc:.2f}% vix={vix} fac={fac:.3f} s1={s1 * 100:.2f}%")
  return {"cc": cc, "prom": prom, "ratio": ratio, "sem": g_sem(ratio), "vix": vix, "rv": rv, "s1": s1, "s3": s3, "s5": s5}
- def calcular_gex(tk, ahora):
+
+def calcular_gex(tk, ahora):
  p = descargar(tk)
  if p is None: return None
  dd = p["data"]
