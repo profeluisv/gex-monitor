@@ -283,9 +283,8 @@ def g_garch(tk, hoy, base):
   rho = float(np.clip(oc2[-G_RHO_WIN:].mean() / ((r[-G_RHO_WIN:] / 100) ** 2).mean(), 0.2, 1.5))
  except Exception:
   rho = G_RHO0
- cc = math.sqrt(v)
+ cc0 = math.sqrt(v)
  prom = math.sqrt(p[1] / (1 - g_ps(p)))
- ratio = (cc / prom - 1) * 100
  vix = rv = None
  try:
   vx = g_yahoo("^VIX")
@@ -295,10 +294,12 @@ def g_garch(tk, hoy, base):
   log(f"VIX error: {e}")
  fac = 1.0
  if vix:
-  rv = (vix / math.sqrt(252.0)) / cc
+  rv = (vix / math.sqrt(252.0)) / cc0
   fac = (rv / G_REF) ** G_W
+ cc = cc0 * fac
+ ratio = (cc / prom - 1) * 100
  s1, s3, s5 = (g_sigma(p, v, rho, h) * fac for h in (1, 3, 5))
- log(f"GARCH {tk} cc={cc:.2f}% vix={vix} fac={fac:.3f} s1={s1 * 100:.2f}%")
+ log(f"GARCH {tk} cc={cc0:.2f}% vix={vix} fac={fac:.3f} s1={s1 * 100:.2f}%")
  return {"cc": cc, "prom": prom, "ratio": ratio, "sem": g_sem(ratio), "vix": vix, "rv": rv, "s1": s1, "s3": s3, "s5": s5}
 
 def calcular_gex(tk, ahora):
