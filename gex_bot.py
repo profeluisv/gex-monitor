@@ -1,7 +1,8 @@
-# GEX MONITOR v4.1 - GitHub Actions + Telegram (HTML)
-import re, sys, time
+# GEX MONITOR v4.1 + GARCH VIX v1.1 - GitHub Actions + Telegram (HTML)
+import math, re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
+from urllib.parse import quote
 import numpy as np, pandas as pd, requests
 from curl_cffi import requests as cf
 TICKERS = ["SPX", "SPY"]
@@ -19,6 +20,12 @@ H = {"Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en
 SES = cf.Session(impersonate="chrome")
 INV = NormalDist().inv_cdf
 FER = {}
+GCACHE = {}
+GP = [0.0509, 0.0162, 0.0000, 0.1768, 0.8959, 6.7197]   # GJR-GARCH-t: mu, omega, alpha, gamma, beta, nu
+GP_FECHA = date(2026, 12, 24)                            # actualizar cada ~90 dias
+G_RHO_WIN, G_RHO0, G_W, G_REF = 1000, 0.68, 0.6, 1.28   # w VIX = 0.6, referencia 1.28
+G_UMB = [-42.7, 6.2, 96.0]                               # umbrales del semaforo
+G_T05, G_T1, G_T2 = (0.526, 0.514), (0.232, 0.262), (0.026, 0.058)   # toque (arriba, abajo)
 def log(m): print(f"[{pd.Timestamp.now(tz=TZ):%Y-%m-%d %H:%M:%S} NY] {m}", flush=True)
 def nth(y, m, wd, n):
  if n > 0:
@@ -214,7 +221,86 @@ def pcs(v, base, s1):
  parts = [f"{(v / base - 1) * 100:+.2f}%"]
  if s1 and s1 > 0: parts.append(f"{(v - base) / s1:+.1f}σ")
  return " ".join(parts)
-def calcular_gex(tk, ahora):
+def gb(x):
+ a, s = abs(x), ("+" if x >= 0 else "-")
+ if a >= 1e9: return f"{s}${a / 1e9:.1f}B"
+ if a >= 1e6: return f"{s}${a / 1e6:.0f}M"
+ if a >= 1e3: return f"{s}${a / 1e3:.0f}K"
+ return f"{x:+.0f}"
+def g_yahoo(sym):
+ if sym in GCACHE: return GCACHE[sym]
+ t1 = int(time.time())
+ url = f"https://query1.finance.yahoo.com/v8/finance/chart/{quote(sym)}?period1={t1 - 3900 * 86400}&period2={t1}&interval=1d"
+ err = None
+ for i in range(3):
+  try:
+   r = SES.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+   r.raise_for_status()
+   d = r.json()["chart"]["result"][0]
+   idx = pd.to_datetime(d["timestamp"], unit="s").normalize()
+   q = d["indicators"]["quote"][0]
+   df = pd.DataFrame({k: q[k] for k in ("open", "high", "low", "close")}, index=idx).astype(float)
+   df = df[~df.index.duplicated(keep="last")].sort_index().dropna()
+   df = df[(df > 0).all(axis=1)]
+   GCACHE[sym] = df
+   return df
+  except Exception as e:
+   err = e
+   time.sleep(2 * (i + 1))
+ raise RuntimeError(f"Yahoo {sym}: {err}")
+def g_ps(p): return p[2] + p[3] / 2 + p[4]
+def g_filtro(r, p):
+ mu, om, al, ga, be = p[:5]
+ v = om / (1 - g_ps(p))
+ for x in r:
+  e = x - mu
+  v = om + (al + (ga if e < 0 else 0.0)) * e * e + be * v
+ return v
+def g_sigma(p, v1, rho, h):
+ ps = g_ps(p)
+ V = p[1] / (1 - ps)
+ tot = rho * v1
+ for k in range(2, h + 1): tot += V + ps ** (k - 1) * (v1 - V)
+ return math.sqrt(tot) / 100.0
+def g_sem(x):
+ if x <= G_UMB[0]: return "🔵 LOW"
+ if x < G_UMB[1]: return "🟢 NORMAL"
+ if x < G_UMB[2]: return "🟠 HIGH"
+ return "🔴 EXTREME"
+def g_garch(tk, hoy, base):
+ sym = {"SPX": "^GSPC", "SPY": "SPY"}.get(tk)
+ if sym is None: return None
+ if (hoy - GP_FECHA).days > 120: log(f"GARCH params from {GP_FECHA}: update them.")
+ df = g_yahoo(sym)
+ hist = df[df.index < pd.Timestamp(hoy)]
+ if len(hist) < 300: return None
+ h2 = hist.iloc[-2500:]
+ p = GP
+ r = 100 * np.diff(np.log(h2["close"].values))
+ v = g_filtro(list(r), p)
+ try:
+  oc2 = np.log(h2["close"].values / h2["open"].values) ** 2
+  rho = float(np.clip(oc2[-G_RHO_WIN:].mean() / ((r[-G_RHO_WIN:] / 100) ** 2).mean(), 0.2, 1.5))
+ except Exception:
+  rho = G_RHO0
+ cc = math.sqrt(v)
+ prom = math.sqrt(p[1] / (1 - g_ps(p)))
+ ratio = (cc / prom - 1) * 100
+ vix = rv = None
+ try:
+  vx = g_yahoo("^VIX")
+  s = vx[vx.index < pd.Timestamp(hoy)]
+  if len(s): vix = float(s["close"].iloc[-1])
+ except Exception as e:
+  log(f"VIX error: {e}")
+ fac = 1.0
+ if vix:
+  rv = (vix / math.sqrt(252.0)) / cc
+  fac = (rv / G_REF) ** G_W
+ s1, s3, s5 = (g_sigma(p, v, rho, h) * fac for h in (1, 3, 5))
+ log(f"GARCH {tk} cc={cc:.2f}% vix={vix} fac={fac:.3f} s1={s1 * 100:.2f}%")
+ return {"cc": cc, "prom": prom, "ratio": ratio, "sem": g_sem(ratio), "vix": vix, "rv": rv, "s1": s1, "s3": s3, "s5": s5}
+ def calcular_gex(tk, ahora):
  p = descargar(tk)
  if p is None: return None
  dd = p["data"]
@@ -322,52 +408,79 @@ def calcular_gex(tk, ahora):
  s1 = base * iv_s / np.sqrt(252.0) if (iv_s is not None and iv_s > 0) else None
  rng = rango(tk, hoy) if (fresco and not pre) else None
  st = strat(net, spot, rng)
+ try:
+  g = g_garch(tk, hoy, base)
+ except Exception as e:
+  log(f"GARCH error {tk}: {e}")
+  g = None
  return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "c": c, "p": p,
    "flip": flip, "net": net, "ret": ret, "fresco": fresco, "ts": ts, "ap": ap, "base": base, "s1": s1,
-   "st": st, "rng": rng}
+   "st": st, "rng": rng, "g": g}
 def esc(s): return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
  if not res and not sin: return None
  fd = [r["ts"] for r in res if r["ts"] is not None]
  if plan:
-  L = ["<b>GEX Monitor v4.1 · PRE-OPEN PLAN</b>", f"{ahora_ny:%Y-%m-%d}", f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data", ""]
+  L = [f"🟥 <b>S&amp;P 500 · PRE-OPEN PLAN</b> · {ahora_ny:%Y-%m-%d}", (f"Close data: {max(fd):%Y-%m-%d}" if fd else "Last close data"), ""]
  else:
-  L = ["<b>GEX Monitor v4.1</b>", f"{ahora_ny:%Y-%m-%d}", f"{ahora_ny:%H:%M} NY", ""]
+  L = [f"🟥 <b>S&amp;P 500</b> · {ahora_ny:%Y-%m-%d} · {ahora_ny:%H:%M} NY", ""]
  disp = False
- def fila(em, lab, v, base, s1, g=None, warn=False):
-  t = f"{lab:<5}{px(v):>5} {pcs(v, base, s1):<12}"
-  if g is not None: t += f" {g}"
-  return f"{em} <code>{esc(t.rstrip())}</code>" + (" ⚠️" if warn else "")
  for r in res:
-  base, s1, c, p = r["base"], r["s1"], r["c"], r["p"]
+  base, c, p, g = r["base"], r["c"], r["p"], r["g"]
+  ok = r["ap"] is not None
   em = "🟢" if r["net"] > 0 else ("🔴" if r["net"] < 0 else "⚪")
-  b = "--------------------\n" f"<b>{esc(r['t'])}</b> · DTE: {r['dte']}\n"
-  if r["ap"] is not None: b += f"Open: ${r['ap']:.2f}\n"
-  if r["iv"] is not None: b += f"IV: {r['iv'] * 100:.1f}%\n"
-  if r["rng"]: b += f"1H: ${r['rng'][1]:.2f} / ${r['rng'][0]:.2f}\n"
-  if r["mx"] is not None and r["mn"] is not None: b += f"1D: ${r['mn']:.2f} / ${r['mx']:.2f} ({(r['mx'] / r['mn'] - 1) * 100:.2f}%)\n"
-  b += f"\n{em} <b>NET GEX: {gs(r['net'])}</b>\n\n"
-  rows = []
+  gl = (lambda v: f"{v:,.0f}") if base >= 1000 else (lambda v: f"{v:,.2f}")
+  fp = lambda v: f"{v:,.2f}" if v < 100 else f"{v:,.0f}"
+  pc = lambda v: f"{(v / base - 1) * 100:+.2f}%"
+  b = "--------------------\n" + f"<b>{esc(r['t'])}</b> · " + (f"Open {r['ap']:,.2f}" if ok else f"Spot {r['spot']:,.2f}") + "\n"
+  if r["mx"] is not None and r["mn"] is not None: b += f"1D {r['mn']:,.2f} – {r['mx']:,.2f} ({(r['mx'] / r['mn'] - 1) * 100:.2f}%)\n"
+  b += f"{em} <b>NET GEX {gb(r['net'])}</b>\n\n"
+  if g:
+   vl = f"VIX {g['vix']:.2f} ({g['rv']:.2f}x GARCH)" if g["vix"] else "VIX n/a"
+   lo, hi = base * math.exp(-g["s1"]), base * math.exp(g["s1"])
+   b += f"Volatility {g['sem']}\nToday {g['cc']:.2f}% ({g['ratio']:+.0f}% vs avg)\n{vl}\n±1σ {gl(lo)} – {gl(hi)}\n\n"
+  else:
+   b += "Volatility n/a (GARCH unavailable)\n\n"
+  rows, ref = [], []
+  if g:
+   for k, lab in ((2, "+2σ"), (1, "+1σ"), (0.5, "+0.5σ"), (-0.5, "-0.5σ"), (-1, "-1σ"), (-2, "-2σ")):
+    v = base * math.exp(k * g["s1"])
+    rows.append((v, 1, gl(v), lab))
+    ref.append((v, lab))
+  if ok:
+   rows.append((base, 1, gl(base), "Open"))
+   ref.append((base, "Open"))
+  def tag(v):
+   if not ref: return ""
+   rv_, lb = min(ref, key=lambda x: abs(x[0] - v))
+   return f" ≈ {lb}" if abs(v / rv_ - 1) <= 0.001 else ""
   if c is not None:
    w = c[1] < 0
    disp = disp or w
-   rows.append((c[0], 3, fila("🟩", f"C {c[2]}", c[0], base, s1, gs(c[1]), w)))
-  rows.append((r["spot"], 2, fila("🟧", "S", r["spot"], base, s1)))
+   rows.append((c[0], 3, fp(c[0]), f"🟩 C {c[2]} {pc(c[0])} {gb(c[1])}{tag(c[0])}" + (" ⚠️" if w else "")))
+  rows.append((r["spot"], 2, fp(r["spot"]), f"🟧 S {pc(r['spot'])}"))
   if p is not None:
    w = p[1] > 0
    disp = disp or w
-   rows.append((p[0], 0, fila("🟥", f"P {p[2]}", p[0], base, s1, gs(p[1]), w)))
+   rows.append((p[0], 0, fp(p[0]), f"🟥 P {p[2]} {pc(p[0])} {gb(p[1])}{tag(p[0])}" + (" ⚠️" if w else "")))
   if r["flip"] is not None:
-   rows.append((r["flip"], 1, fila("🟦", "F", r["flip"], base, s1)))
-  rows.sort(key=lambda x: (x[0] is not None, x[0] if x[0] is not None else 0.0, x[1]), reverse=True)
-  b += "\n\n".join(x[2] for x in rows) + "\n"
+   rows.append((r["flip"], 1, fp(r["flip"]), f"🟦 F {pc(r['flip'])}{tag(r['flip'])}"))
+  rows.sort(key=lambda x: (x[0], x[1]), reverse=True)
+  w_ = max(len(x[2]) for x in rows) + 2
+  b += "<code>" + esc("\n".join(f"{x[2]:<{w_}}{x[3]}" for x in rows)) + "</code>\n"
+  if g:
+   tp = lambda e, t: "%-12s%-6s%s" % (e, "~%.0f%%" % (t[0] * 100), "~%.0f%%" % (t[1] * 100))
+   tb = ["%-12s%-6s%s" % ("Touch prob.", "▲", "▼"), tp("0.5σ", G_T05), tp("1σ", G_T1), tp("2σ", G_T2)]
+   b += "\n<code>" + esc("\n".join(tb)) + "</code>\n"
+   wk = [f"3d {gl(base * math.exp(-g['s3']))} – {gl(base * math.exp(g['s3']))}", f"5d {gl(base * math.exp(-g['s5']))} – {gl(base * math.exp(g['s5']))}"]
+   b += "\nWeek\n<code>" + esc("\n".join(wk)) + "</code>\n"
   if r["st"] is not None:
    side, entry, slp, tpp, lvl = r["st"]
    sl = entry * (1 - slp) if side == "LONG" else entry * (1 + slp)
-   tp = entry * (1 + tpp) if side == "LONG" else entry * (1 - tpp)
+   tp_ = entry * (1 + tpp) if side == "LONG" else entry * (1 - tpp)
    op = "&gt;" if side == "LONG" else "&lt;"
-   b += f"\n🎯 <b>{side}</b> · Spot {op} {lvl:.2f}\nSL {px(sl)} ({slp * 100:.1f}%) · TP {px(tp)} ({tpp * 100:.1f}%) · RR 1:{tpp / slp:.0f}\n"
+   b += f"\n🎯 <b>{side}</b> · Spot {op} {lvl:.2f}\nSL {px(sl)} ({slp * 100:.1f}%) · TP {px(tp_)} ({tpp * 100:.1f}%) · RR 1:{tpp / slp:.0f}\n"
   if not r["fresco"] and not plan:
    b += f"\n⚠️ Stale data (delay {txt(r['ret']) if r['ret'] is not None else '?'})\n"
   L.append(b)
