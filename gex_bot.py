@@ -435,13 +435,7 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   fp = lambda v: f"{v:,.2f}" if v < 100 else f"{v:,.0f}"
   b = "--------------------\n" + f"<b>{esc(r['t'])}</b> · " + (f"Open {r['ap']:,.2f}" if ok else f"Spot {r['spot']:,.2f}") + "\n"
   if r["mx"] is not None and r["mn"] is not None: b += f"1D {r['mn']:,.2f} – {r['mx']:,.2f} ({(r['mx'] / r['mn'] - 1) * 100:.2f}%)\n"
-  b += f"{em} <b>NET GEX {gb(r['net'])}</b>\n\n"
-  if g:
-   vl = f"VIX {g['vix']:.2f} ({g['rv']:.2f}x GARCH)" if g["vix"] else "VIX n/a"
-   lo, hi = base * math.exp(-g["s1"]), base * math.exp(g["s1"])
-   b += f"Volatility {g['sem']}\nToday {g['cc']:.2f}% ({g['ratio']:+.0f}% vs avg)\n{vl}\n±1σ {gl(lo)} – {gl(hi)}\n\n"
-  else:
-   b += "Volatility n/a (GARCH unavailable)\n\n"
+  b += f"\n{em} <b>NET GEX {gb(r['net'])}</b>\n\n"
   rows, ref = [], []
   if g:
    for k, lab in ((2, "+2σ"), (1, "+1σ"), (0.5, "+0.5σ"), (-0.5, "-0.5σ"), (-1, "-1σ"), (-2, "-2σ")):
@@ -469,18 +463,23 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   rows.sort(key=lambda x: (x[0], x[1]), reverse=True)
   w_ = max(len(x[2]) for x in rows) + 2
   b += "<code>" + esc("\n".join(f"{x[2]:<{w_}}{x[3]}" for x in rows)) + "</code>\n"
-  if g:
-   tp = lambda e, t: "%-12s%-6s%s" % (e, "~%.0f%%" % (t[0] * 100), "~%.0f%%" % (t[1] * 100))
-   tb = ["%-12s%-6s%s" % ("Touch prob.", "▲", "▼"), tp("0.5σ", G_T05), tp("1σ", G_T1), tp("2σ", G_T2)]
-   b += "\n<code>" + esc("\n".join(tb)) + "</code>\n"
-   wk = [f"3d {gl(base * math.exp(-g['s3']))} – {gl(base * math.exp(g['s3']))}", f"5d {gl(base * math.exp(-g['s5']))} – {gl(base * math.exp(g['s5']))}"]
-   b += "\nWeek\n<code>" + esc("\n".join(wk)) + "</code>\n"
   if r["st"] is not None:
    side, entry, slp, tpp, lvl = r["st"]
    sl = entry * (1 - slp) if side == "LONG" else entry * (1 + slp)
    tp_ = entry * (1 + tpp) if side == "LONG" else entry * (1 - tpp)
    op = "&gt;" if side == "LONG" else "&lt;"
    b += f"\n🎯 <b>{side}</b> · Spot {op} {lvl:.2f}\nSL {px(sl)} ({slp * 100:.1f}%) · TP {px(tp_)} ({tpp * 100:.1f}%) · RR 1:{tpp / slp:.0f}\n"
+  if g:
+   vl = f"VIX {g['vix']:.2f} ({g['rv']:.2f}x GARCH)" if g["vix"] else "VIX n/a"
+   lo, hi = base * math.exp(-g["s1"]), base * math.exp(g["s1"])
+   b += f"\nVolatility {g['sem']}\nToday {g['cc']:.2f}% ({g['ratio']:+.0f}% vs avg)\n{vl}\n±1σ {gl(lo)} – {gl(hi)}\n"
+   tp = lambda e, t: "%-12s%-6s%s" % (e, "~%.0f%%" % (t[0] * 100), "~%.0f%%" % (t[1] * 100))
+   tb = ["%-12s%-6s%s" % ("Touch prob.", "▲", "▼"), tp("0.5σ", G_T05), tp("1σ", G_T1), tp("2σ", G_T2)]
+   b += "\n<code>" + esc("\n".join(tb)) + "</code>\n"
+   wk = [f"3d {gl(base * math.exp(-g['s3']))} – {gl(base * math.exp(g['s3']))}", f"5d {gl(base * math.exp(-g['s5']))} – {gl(base * math.exp(g['s5']))}"]
+   b += "\nWeek\n<code>" + esc("\n".join(wk)) + "</code>\n"
+  else:
+   b += "\nVolatility n/a (GARCH unavailable)\n"
   if not r["fresco"] and not plan:
    b += f"\n⚠️ Stale data (delay {txt(r['ret']) if r['ret'] is not None else '?'})\n"
   L.append(b)
