@@ -24,7 +24,7 @@ GCACHE = {}
 GP = [0.0509, 0.0162, 0.0000, 0.1768, 0.8959, 6.7197]   # GJR-GARCH-t: mu, omega, alpha, gamma, beta, nu
 GP_FECHA = date(2026, 12, 24)                            # actualizar cada ~90 dias
 G_RHO_WIN, G_RHO0, G_W, G_REF = 1000, 0.68, 0.6, 1.28   # w VIX = 0.6, referencia 1.28
-G_UMB = [-42.7, 6.2, 96.0]                               # umbrales del semaforo
+G_UMB = [-35.2, 6.6, 76.6]                               # umbrales del semaforo                              # umbrales del semaforo
 G_T05, G_T1, G_T2 = (0.526, 0.514), (0.232, 0.262), (0.026, 0.058)   # toque (arriba, abajo)
 def log(m): print(f"[{pd.Timestamp.now(tz=TZ):%Y-%m-%d %H:%M:%S} NY] {m}", flush=True)
 def nth(y, m, wd, n):
