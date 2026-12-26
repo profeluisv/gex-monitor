@@ -433,7 +433,6 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   em = "🟢" if r["net"] > 0 else ("🔴" if r["net"] < 0 else "⚪")
   gl = (lambda v: f"{v:,.0f}") if base >= 1000 else (lambda v: f"{v:,.2f}")
   fp = lambda v: f"{v:,.2f}" if v < 100 else f"{v:,.0f}"
-  pc = lambda v: f"{(v / base - 1) * 100:+.2f}%"
   b = "--------------------\n" + f"<b>{esc(r['t'])}</b> · " + (f"Open {r['ap']:,.2f}" if ok else f"Spot {r['spot']:,.2f}") + "\n"
   if r["mx"] is not None and r["mn"] is not None: b += f"1D {r['mn']:,.2f} – {r['mx']:,.2f} ({(r['mx'] / r['mn'] - 1) * 100:.2f}%)\n"
   b += f"{em} <b>NET GEX {gb(r['net'])}</b>\n\n"
@@ -459,14 +458,14 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   if c is not None:
    w = c[1] < 0
    disp = disp or w
-   rows.append((c[0], 3, fp(c[0]), f"🟩 C {c[2]} {pc(c[0])} {gb(c[1])}{tag(c[0])}" + (" ⚠️" if w else "")))
-  rows.append((r["spot"], 2, fp(r["spot"]), f"🟧 S {pc(r['spot'])}"))
+   rows.append((c[0], 3, fp(c[0]), f"🟩 C {c[2]} {gb(c[1])}{tag(c[0])}" + (" ⚠️" if w else "")))
+  rows.append((r["spot"], 2, fp(r["spot"]), "🟧 S"))
   if p is not None:
    w = p[1] > 0
    disp = disp or w
-   rows.append((p[0], 0, fp(p[0]), f"🟥 P {p[2]} {pc(p[0])} {gb(p[1])}{tag(p[0])}" + (" ⚠️" if w else "")))
+   rows.append((p[0], 0, fp(p[0]), f"🟥 P {p[2]} {gb(p[1])}{tag(p[0])}" + (" ⚠️" if w else "")))
   if r["flip"] is not None:
-   rows.append((r["flip"], 1, fp(r["flip"]), f"🟦 F {pc(r['flip'])}{tag(r['flip'])}"))
+   rows.append((r["flip"], 1, fp(r["flip"]), f"🟦 F{tag(r['flip'])}"))
   rows.sort(key=lambda x: (x[0], x[1]), reverse=True)
   w_ = max(len(x[2]) for x in rows) + 2
   b += "<code>" + esc("\n".join(f"{x[2]:<{w_}}{x[3]}" for x in rows)) + "</code>\n"
