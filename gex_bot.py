@@ -7,7 +7,7 @@ import numpy as np, pandas as pd, requests
 from curl_cffi import requests as cf
 TICKERS = ["SPX", "SPY"]
 TDTE = 1
-TOKEN = "TU_LINEA_ACTUAL_DE_TOKEN"   # deja aqui tu linea TOKEN existente (token nuevo)
+TOKEN = "8624586813:AAE3Vvh-ic3WIddMJI-b4X2QF6Ii8AP2VD4"   # deja aqui tu linea TOKEN existente (token nuevo)
 CHAT_ID = "@gex_monitor"
 SOLO_SESION = True
 TZ = "America/New_York"
