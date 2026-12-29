@@ -1,4 +1,4 @@
-# GEX MONITOR v4.2 + GARCH VIX v1.1 - GitHub Actions + Telegram (HTML)
+# GEX MONITOR v4.3 + GARCH VIX v1.1 - GitHub Actions + Telegram (HTML)
 import math, re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
