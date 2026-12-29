@@ -1,4 +1,4 @@
-# GEX + GARCH VIX MONITOR v4.3 - GitHub Actions + Telegram (HTML)
+# GEX + GARCH VIX MONITOR v5.0 - GitHub Actions + Telegram (HTML)
 import math, re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -11,9 +11,10 @@ TOKEN = "8624586813:AAE3Vvh-ic3WIddMJI-b4X2QF6Ii8AP2VD4"   # deja aqui tu linea 
 CHAT_ID = "@gex_monitor"
 SOLO_SESION = True
 TZ = "America/New_York"
-MULT, PCT, RMAX, IV_MAX, ZC, TMIN = 100, 0.01, 45, 3.0, 2.0, 1.0 / (252.0 * 6.5)
+MULT, PCT, RMAX, IV_MAX, TMIN = 100, 0.01, 45, 3.0, 1.0 / (252.0 * 6.5)
 SYM = {"SPX": "_SPX", "NDX": "_NDX"}
 ROOTS = {"SPX": {"SPX", "SPXW"}, "NDX": {"NDX", "NDXP"}}
+AM_ROOTS = {"SPX", "NDX"}
 OCC = re.compile(r"^(?P<root>[A-Z]{1,6}\d?)(?P<date>\d{6})(?P<cp>[CP])(?P<strike>\d{8})$")
 H = {"Accept": "application/json, text/plain, */*", "Accept-Language": "en-US,en;q=0.9", "Origin": "https://www.cboe.com", "Referer": "https://www.cboe.com/"}
 SES = cf.Session(impersonate="chrome")
@@ -66,20 +67,12 @@ def estado_sesion(ahora):
  ahora, abre, cierra = horario(ahora)
  if abre is None or ahora >= cierra: return "cierre"
  return "pre" if ahora < abre else "sesion"
+def f_rem_sesion(ahora):
+ ahora, abre, cierra = horario(ahora)
+ if abre is None or ahora < abre or ahora >= cierra: return 1.0
+ return float(np.clip((cierra - ahora).total_seconds() / (cierra - abre).total_seconds(), 1.0 / 390.0, 1.0))
 phi = lambda x: np.exp(-0.5 * x * x) / np.sqrt(2.0 * np.pi)
 txt = lambda m: f"{m:.0f} min" if m < 120 else (f"{m / 60:.1f} h" if m < 2880 else f"{m / 1440:.1f} days")
-def fm(x):
- a = abs(x)
- if a >= 1e6: return f"{x / 1e6:+.1f}M"
- if a >= 1e3: return f"{x / 1e3:+.0f}K"
- return f"{x:+.0f}"
-def gs(x):
- a = abs(x)
- s = "+" if x >= 0 else "-"
- if a >= 1e6: return f"{s}${a / 1e6:.1f}M"
- if a >= 1e3: return f"{s}${a / 1e3:.0f}K"
- return f"{x:+.0f}"
-def px(v): return f"{v:.2f}" if v < 100 else f"{v:.0f}"
 def num(x):
  try:
   v = float(x)
@@ -106,17 +99,22 @@ def hora_dato(p):
   try: t = pd.Timestamp(v)
   except (ValueError, TypeError): continue
   if not pd.isna(t): return (t.tz_localize(z) if t.tzinfo is None else t).tz_convert(TZ)
-def sub_impl(spot, K, GRP, SG, BID, ASK):
+def sub_impl_grp(spot, K, GRP, SG, BID, ASK):
  q = {}
  for k, g, sg, b, a in zip(K, GRP, SG, BID, ASK):
-  if np.isfinite(b) and np.isfinite(a) and b > 0 and a >= b: q[(k, g, sg > 0)] = ((a + b) / 2.0, a - b)
- est = []
- for (k, g, c), (mc, sc) in q.items():
-  if c and (k, g, False) in q:
-   mp, sp = q[(k, g, False)]
-   est.append((abs(k - spot), sc + sp, k + mc - mp))
- if len(est) < 3: return None
- return float(np.median([x[2] for x in sorted(sorted(est, key=lambda x: x[0])[:20], key=lambda x: x[1])[:5]]))
+  if np.isfinite(b) and np.isfinite(a) and b > 0 and a >= b: q[(k, int(g), sg > 0)] = ((a + b) / 2.0, a - b)
+ out = {}
+ for gi in np.unique(GRP):
+  gi = int(gi)
+  est = []
+  for (k, g, c), (mc, sc) in q.items():
+   if g == gi and c and (k, g, False) in q:
+    mp, sp = q[(k, g, False)]
+    est.append((abs(k - spot), sc + sp, k + mc - mp))
+  if len(est) >= 3:
+   v = float(np.median([x[2] for x in sorted(sorted(est, key=lambda x: x[0])[:20], key=lambda x: x[1])[:5]]))
+   if np.isfinite(v) and abs(v / spot - 1) <= 0.05: out[gi] = v
+ return out
 def calibrar_t(s, iv, g, d, ec):
  ok = np.isfinite(g) & np.isfinite(d) & (g > 0) & np.where(ec, (d > 0) & (d < 1), (d < 0) & (d > -1))
  if ok.sum() < 3: return None
@@ -126,13 +124,13 @@ def calibrar_t(s, iv, g, d, ec):
  t = (phi(d1) / (s * iv[top] * g[top])) ** 2
  t = t[np.isfinite(t) & (t > 0)]
  return float(np.median(t)) if len(t) else None
-def iv_otm(K, GRP, SG, IV, s_ref):
+def iv_otm(K, GRP, SG, IV, S_REF):
  ps = {}
- for k, g, sg, iv in zip(K, GRP, SG, IV): ps.setdefault((k, g), {})[sg > 0] = iv
+ for k, g, sg, iv in zip(K, GRP, SG, IV): ps.setdefault((k, int(g)), {})[sg > 0] = iv
  out = np.empty(len(K))
- for n, (k, g, sg) in enumerate(zip(K, GRP, SG)):
-  l = ps[(k, g)]
-  out[n] = (l[True] if k >= s_ref else l[False]) if (True in l and False in l) else l[sg > 0]
+ for n, (k, g, sg, sr) in enumerate(zip(K, GRP, SG, S_REF)):
+  l = ps[(k, int(g))]
+  out[n] = (l[True] if k >= sr else l[False]) if (True in l and False in l) else l[sg > 0]
  return out
 def iv_spot(K, DTE, IVU, s_ref):
  mk = DTE == DTE.max()
@@ -165,25 +163,11 @@ def muros(ks, gc, gp):
    if mejor is None or cand[0] > mejor[0]: mejor = cand
   return (mejor[1], mejor[2]) if mejor is not None else (None, None)
  return (float(ks[np.argmax(gc)]) if gc.max() > 0 else None), (float(ks[np.argmax(gp)]) if gp.max() > 0 else None)
-def lados(ks, gc, gp, cw, pw, gvn):
+def muros_oi(ks, gc, gp):
+ cw, pw = muros(ks, gc, gp)
  nt = lambda k: float(gc[int(np.searchsorted(ks, k))] - gp[int(np.searchsorted(ks, k))])
- vc = max(((k, v) for k, v in gvn.items() if v > 0), key=lambda x: x[1], default=None)
- vp = min(((k, v) for k, v in gvn.items() if v < 0), key=lambda x: x[1], default=None)
- def lista(oi_k, vo, arr):
-  d = {}
-  for k, n, t in ([(oi_k, nt(oi_k), "OI")] if oi_k is not None else []) + ([(vo[0], vo[1], "Vol")] if vo else []):
-   if k not in d or abs(n) > abs(d[k][0]):
-    d[k] = (n, t)
-  top = sorted(((k, n, t) for k, (n, t) in d.items()), key=lambda x: -abs(x[1]))
-  rest = [(float(ks[i]), nt(ks[i]), "OI") for i in np.argsort(-arr) if arr[i] > 0 and float(ks[i]) not in d]
-  return top + rest
- cl, pl = lista(cw, vc, gc), lista(pw, vp, gp)
- c, p = (cl[0] if cl else None), (pl[0] if pl else None)
- if c and p and c[0] == p[0]:
-  if abs(c[1]) >= abs(p[1]):
-   p = next((x for x in pl if x[0] != c[0]), None)
-  else:
-   c = next((x for x in cl if x[0] != p[0]), None)
+ c = (cw, nt(cw), "OI") if cw is not None else None
+ p = (pw, nt(pw), "OI") if pw is not None else None
  return c, p
 def gb(x):
  a, s = abs(x), ("+" if x >= 0 else "-")
@@ -200,12 +184,16 @@ def g_yahoo(sym):
   try:
    r = SES.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
    r.raise_for_status()
-   d = r.json()["chart"]["result"][0]
-   idx = pd.to_datetime(d["timestamp"], unit="s").normalize()
-   q = d["indicators"]["quote"][0]
-   df = pd.DataFrame({k: q[k] for k in ("open", "high", "low", "close")}, index=idx).astype(float)
+   res = r.json()["chart"]["result"][0]
+   idx = pd.to_datetime(res["timestamp"], unit="s").normalize()
+   q = res["indicators"]["quote"][0]
+   adj = (res["indicators"].get("adjclose") or [{}])[0].get("adjclose")
+   data = {k: q[k] for k in ("open", "high", "low", "close")}
+   data["adjclose"] = adj if adj is not None and len(adj) == len(q["close"]) else q["close"]
+   df = pd.DataFrame(data, index=idx).astype(float)
    df = df[~df.index.duplicated(keep="last")].sort_index().dropna()
    df = df[(df > 0).all(axis=1)]
+   df.attrs["live"] = num(res.get("meta", {}).get("regularMarketPrice"))
    GCACHE[sym] = df
    return df
   except Exception as e:
@@ -231,7 +219,7 @@ def g_sem(x):
  if x < G_UMB[1]: return "🟢 NORMAL"
  if x < G_UMB[2]: return "🟠 HIGH"
  return "🔴 EXTREME"
-def g_garch(tk, hoy, base):
+def g_garch(tk, hoy, base, estado):
  sym = {"SPX": "^GSPC", "SPY": "SPY"}.get(tk)
  if sym is None: return None
  if (hoy - GP_FECHA).days > 120: log(f"GARCH params from {GP_FECHA}: update them.")
@@ -240,20 +228,29 @@ def g_garch(tk, hoy, base):
  if len(hist) < 300: return None
  h2 = hist.iloc[-2500:]
  p = GP
- r = 100 * np.diff(np.log(h2["close"].values))
+ r = 100 * np.diff(np.log(h2["adjclose"].values))
  v = g_filtro(list(r), p)
  try:
   oc2 = np.log(h2["close"].values / h2["open"].values) ** 2
   rho = float(np.clip(oc2[-G_RHO_WIN:].mean() / ((r[-G_RHO_WIN:] / 100) ** 2).mean(), 0.2, 1.5))
  except Exception:
   rho = G_RHO0
+ rho_eff = 1.0 if estado == "pre" else rho
  cc0 = math.sqrt(v)
  prom = math.sqrt(p[1] / (1 - g_ps(p)))
  vix = rv = None
  try:
   vx = g_yahoo("^VIX")
-  s = vx[vx.index < pd.Timestamp(hoy)]
-  if len(s): vix = float(s["close"].iloc[-1])
+  if estado == "sesion":
+   lv = vx.attrs.get("live")
+   if lv is not None and lv > 0:
+    vix = float(lv)
+   else:
+    s = vx[vx.index <= pd.Timestamp(hoy)]
+    if len(s): vix = float(s["close"].iloc[-1])
+  else:
+   s = vx[vx.index < pd.Timestamp(hoy)] if estado == "pre" else vx[vx.index <= pd.Timestamp(hoy)]
+   if len(s): vix = float(s["close"].iloc[-1])
  except Exception as e:
   log(f"VIX error: {e}")
  fac = 1.0
@@ -262,15 +259,18 @@ def g_garch(tk, hoy, base):
   fac = (rv / G_REF) ** G_W
  cc = cc0 * fac
  ratio = (cc / prom - 1) * 100
- s1, s3, s5 = (g_sigma(p, v, rho, h) * fac for h in (1, 3, 5))
+ s1, s3, s5 = (g_sigma(p, v, rho_eff, h) * fac for h in (1, 3, 5))
  log(f"GARCH {tk} cc={cc0:.2f}% vix={vix} fac={fac:.3f} s1={s1 * 100:.2f}%")
  return {"cc": cc, "prom": prom, "ratio": ratio, "sem": g_sem(ratio), "vix": vix, "rv": rv, "s1": s1, "s3": s3, "s5": s5}
-def g_struct(base, spot, s1, c, p, flip, N=10000):
+def g_struct(base, spot, s1, c, p, flip, f_rem=1.0, N=10000):
  if s1 is None or s1 <= 0 or spot is None: return None
- N, steps, dt = int(N), 390, 1.0 / 390
+ f_rem = float(np.clip(f_rem, 1.0 / 390.0, 1.0))
+ sig = s1 * math.sqrt(f_rem)
+ N, steps = int(N), max(1, int(round(390 * f_rem)))
+ dt = 1.0 / steps
  rng = np.random.default_rng()
  z = rng.standard_normal((N, steps))
- inc = (-0.5 * s1 * s1) * dt + s1 * math.sqrt(dt) * z
+ inc = (-0.5 * sig * sig) * dt + sig * math.sqrt(dt) * z
  paths = spot * np.exp(np.cumsum(inc, axis=1))
  mx, mn, cl = paths.max(axis=1), paths.min(axis=1), paths[:, -1]
  lv = []
@@ -301,20 +301,20 @@ def calcular_gex(tk, ahora):
  if mx is not None and mn is not None and mn > mx: mx = mn = None
  hoy = ahora.date()
  _, abre, cierra = horario(ahora)
+ estado = estado_sesion(ahora)
+ f_rem = f_rem_sesion(ahora)
  ts = hora_dato(p)
- P, V, cache = [], [], {}
+ P, cache = [], {}
  for o in ops:
   m = OCC.match(str(o.get("option", "")))
   if not m or m.group("root") not in ROOTS.get(tk, {tk}): continue
   try: exp = datetime.strptime(m.group("date"), "%y%m%d").date()
   except ValueError: continue
-  if exp < hoy: continue
+  if exp < hoy or (exp == hoy and m.group("root") in AM_ROOTS): continue
   if exp not in cache: cache[exp] = max(0, dias_hab(hoy, exp) - 1)
-  iv, oi, vol = num(o.get("iv")), num(o.get("open_interest")), max(0.0, num(o.get("volume")) or 0.0)
-  if iv is None or not (0 < iv <= IV_MAX): continue
-  stk, ec, gkey = int(m.group("strike")) / 1000.0, m.group("cp") == "C", (exp.toordinal(), m.group("root"))
-  if vol > 0: V.append((cache[exp], ec, stk, iv, vol, gkey))
-  if oi is None or oi <= 0: continue
+  iv, oi = num(o.get("iv")), num(o.get("open_interest"))
+  if iv is None or not (0 < iv <= IV_MAX) or oi is None or oi <= 0: continue
+  stk, ec = int(m.group("strike")) / 1000.0, m.group("cp") == "C"
   P.append((exp, m.group("root"), cache[exp], ec, stk, iv, oi) + tuple(np.nan if x is None else x for x in (num(o.get(k)) for k in ("gamma", "delta", "bid", "ask"))))
  if not P:
   log(f"No valid contracts for {tk}.")
@@ -332,15 +332,22 @@ def calcular_gex(tk, ahora):
  SG = np.where(A(3), 1.0, -1.0)
  gid = {g: i for i, g in enumerate(sorted({(x[0].toordinal(), x[1]) for x in sel}))}
  GRP = np.array([gid[(x[0].toordinal(), x[1])] for x in sel])
- s_ref = sub_impl(spot, K, GRP, SG, BID, ASK)
- if s_ref is None or not np.isfinite(s_ref) or abs(s_ref / spot - 1) > 0.05: s_ref = spot
- IVU = iv_otm(K, GRP, SG, IV, s_ref)
+ fwd_map = sub_impl_grp(spot, K, GRP, SG, BID, ASK)
+ S_REF = np.array([fwd_map.get(int(g), spot) for g in GRP])
+ s_ref = fwd_map.get(0, float(np.median(list(fwd_map.values()))) if fwd_map else spot)
+ IVU = iv_otm(K, GRP, SG, IV, S_REF)
  iv_s = iv_spot(K, DTE, IVU, s_ref)
  TM = {}
  for gi in np.unique(GRP):
   mk = GRP == gi
-  t = calibrar_t(s_ref, IVU[mk], GV[mk], DV[mk], SG[mk] > 0)
-  TM[gi] = t if (t is not None and 1e-6 < t < 0.1) else max(int(DTE[mk][0]), 0.5) / 252.0
+  s_g = fwd_map.get(int(gi), s_ref)
+  t = calibrar_t(s_g, IVU[mk], GV[mk], DV[mk], SG[mk] > 0)
+  if t is not None and 1e-6 < t < 0.1:
+   TM[gi] = max(t, TMIN)
+  else:
+   d_g = int(DTE[mk][0])
+   rem_g = f_rem if (abre is not None and ahora < cierra) else 1.0
+   TM[gi] = max((d_g + rem_g) / 252.0, TMIN)
  S_ = IVU * np.sqrt(np.array([TM[g] for g in GRP]))
  if not (np.isfinite(S_).all() and (S_ > 0).all()):
   log(f"Corrupted data (IV/T) in {tk}.")
@@ -359,19 +366,7 @@ def calcular_gex(tk, ahora):
  np.add.at(gc, ik[ec], gi_[ec])
  np.add.at(gn, ik[~ec], gi_[~ec])
  gp = -gn
- cw, pw = muros(ks, gc, gp)
- iv_map = {(float(k), int(g)): float(u) for k, g, u in zip(K, GRP, IVU)}
- gvn = {}
- for dte_v, ec_v, kv, iv_v, vol_v, gkey_v in V:
-  if dte_v not in el: continue
-  g_id = gid.get(gkey_v)
-  iv_u = iv_map.get((kv, g_id), iv_v) if g_id is not None else iv_v
-  t_u = max(TM[g_id], TMIN) if g_id is not None else max(float(dte_v), 0.5) / 252.0
-  tv = iv_u * np.sqrt(t_u)
-  if not (np.isfinite(tv) and tv > 0): continue
-  gv = float(phi(np.log(s_ref / kv) / tv + 0.5 * tv) / (s_ref * tv)) * (MULT * s_ref ** 2 * PCT) * vol_v * (1.0 if ec_v else -1.0)
-  if np.isfinite(gv): gvn[kv] = gvn.get(kv, 0.0) + gv
- c, p = lados(ks, gc, gp, cw, pw, gvn)
+ c, p = muros_oi(ks, gc, gp)
  flip = None
  if len(ks) > 1:
   v = curva(ks)
@@ -396,14 +391,14 @@ def calcular_gex(tk, ahora):
  base = ap if ap is not None else spot
  s1 = base * iv_s / np.sqrt(252.0) if (iv_s is not None and iv_s > 0) else None
  try:
-  g = g_garch(tk, hoy, base)
+  g = g_garch(tk, hoy, base, estado)
  except Exception as e:
   log(f"GARCH error {tk}: {e}")
   g = None
  struct = None
  try:
-  sig = g["s1"] if g else (s1 / base if s1 else None)
-  struct = g_struct(base, spot, sig, c, p, flip)
+  sig = g["s1"] if g else ((s1 / base) * (1.0 if estado == "pre" else math.sqrt(G_RHO0)) if s1 else None)
+  struct = g_struct(base, spot, sig, c, p, flip, f_rem)
  except Exception as e:
   log(f"Struct error {tk}: {e}")
  return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "c": c, "p": p,
