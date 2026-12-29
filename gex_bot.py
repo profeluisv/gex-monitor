@@ -1,4 +1,4 @@
-# GEX MONITOR v4.1 + GARCH VIX v1.1 - GitHub Actions + Telegram (HTML)
+# GEX MONITOR v4.2 + GARCH VIX v1.1 - GitHub Actions + Telegram (HTML)
 import math, re, sys, time
 from datetime import date, datetime, timedelta
 from statistics import NormalDist
@@ -7,12 +7,11 @@ import numpy as np, pandas as pd, requests
 from curl_cffi import requests as cf
 TICKERS = ["SPX", "SPY"]
 TDTE = 1
-TOKEN = "8624586813:AAE3Vvh-ic3WIddMJI-b4X2QF6Ii8AP2VD4"
+TOKEN = "TU_LINEA_ACTUAL_DE_TOKEN"   # deja aqui tu linea TOKEN existente (token nuevo)
 CHAT_ID = "@gex_monitor"
 SOLO_SESION = True
 TZ = "America/New_York"
 MULT, PCT, RMAX, IV_MAX, ZC, TMIN = 100, 0.01, 45, 3.0, 2.0, 1.0 / (252.0 * 6.5)
-SL_PCT = 0.01
 SYM = {"SPX": "_SPX", "NDX": "_NDX"}
 ROOTS = {"SPX": {"SPX", "SPXW"}, "NDX": {"NDX", "NDXP"}}
 OCC = re.compile(r"^(?P<root>[A-Z]{1,6}\d?)(?P<date>\d{6})(?P<cp>[CP])(?P<strike>\d{8})$")
@@ -25,7 +24,6 @@ GP = [0.0509, 0.0162, 0.0000, 0.1768, 0.8959, 6.7197]   # GJR-GARCH-t: mu, omega
 GP_FECHA = date(2026, 12, 24)                            # actualizar cada ~90 dias
 G_RHO_WIN, G_RHO0, G_W, G_REF = 1000, 0.68, 0.6, 1.28   # w VIX = 0.6, referencia 1.28
 G_UMB = [-35.2, 6.6, 76.6]                               # umbrales del semaforo
-G_T05, G_T1, G_T2 = (0.526, 0.514), (0.232, 0.262), (0.026, 0.058)   # toque (arriba, abajo)
 def log(m): print(f"[{pd.Timestamp.now(tz=TZ):%Y-%m-%d %H:%M:%S} NY] {m}", flush=True)
 def nth(y, m, wd, n):
  if n > 0:
@@ -187,40 +185,6 @@ def lados(ks, gc, gp, cw, pw, gvn):
   else:
    c = next((x for x in cl if x[0] != p[0]), None)
  return c, p
-def rango(tk, hoy):
- try:
-  r = SES.get(f"https://cdn.cboe.com/api/global/delayed_quotes/charts/intraday/{SYM.get(tk, tk)}.json", headers=H, timeout=30)
-  r.raise_for_status()
-  hs, ls, fin = [], [], False
-  for b in r.json()["data"]:
-   t = pd.Timestamp(b["datetime"])
-   if t.tzinfo is not None:
-    t = t.tz_convert("America/New_York")
-   if t.date() != hoy:
-    continue
-   q = b.get("price") or b
-   h, l = num(q.get("high")), num(q.get("low"))
-   hm = t.hour * 100 + t.minute
-   if hm > 1030:
-    fin = True
-   elif hm >= 930 and h and l and h > 0 and l > 0:
-    hs.append(h)
-    ls.append(l)
-  return (max(hs), min(ls)) if fin and hs else None
- except Exception as e:
-  log(f"Intraday error {tk}: {e}")
-def strat(net, spot, rng):
- if rng is None or net >= 0:
-  return None
- hi, lo = rng
- if spot > hi: return ("LONG", spot, SL_PCT, 2.0 * SL_PCT, hi)
- if spot < lo: return ("SHORT", spot, SL_PCT, 2.0 * SL_PCT, lo)
- return None
-def pcs(v, base, s1):
- if not base: return ""
- parts = [f"{(v / base - 1) * 100:+.2f}%"]
- if s1 and s1 > 0: parts.append(f"{(v - base) / s1:+.1f}σ")
- return " ".join(parts)
 def gb(x):
  a, s = abs(x), ("+" if x >= 0 else "-")
  if a >= 1e9: return f"{s}${a / 1e9:.1f}B"
@@ -301,44 +265,30 @@ def g_garch(tk, hoy, base):
  s1, s3, s5 = (g_sigma(p, v, rho, h) * fac for h in (1, 3, 5))
  log(f"GARCH {tk} cc={cc0:.2f}% vix={vix} fac={fac:.3f} s1={s1 * 100:.2f}%")
  return {"cc": cc, "prom": prom, "ratio": ratio, "sem": g_sem(ratio), "vix": vix, "rv": rv, "s1": s1, "s3": s3, "s5": s5}
-def g_scen(base, spot, s1, c, p, N=10000):
+def g_struct(base, spot, s1, c, p, flip, N=10000):
  if s1 is None or s1 <= 0 or spot is None: return None
- up1, up05, up135 = base * math.exp(s1), base * math.exp(0.5 * s1), base * math.exp(1.35 * s1)
- dn05 = base * math.exp(-0.5 * s1)
- ent = []
- if p is not None and c is not None:
-  ent.append(("LONG", "P", float(p[0]), float(c[0]), dn05))
- ent.append(("SHORT", "+1s", up1, up05, up135))
- if len(ent) < 2: return None
- lv = np.array([e[2] for e in ent])
  N, steps, dt = int(N), 390, 1.0 / 390
  rng = np.random.default_rng()
  z = rng.standard_normal((N, steps))
  inc = (-0.5 * s1 * s1) * dt + s1 * math.sqrt(dt) * z
  paths = spot * np.exp(np.cumsum(inc, axis=1))
- assigned = -np.ones(N, dtype=int)
- for j in range(N):
-  for t in range(steps):
-   v = paths[j, t]
-   done = False
-   for k in range(len(lv)):
-    if (lv[k] >= spot and v >= lv[k]) or (lv[k] < spot and v <= lv[k]):
-     assigned[j] = k
-     done = True
-     break
-   if done: break
- hit = assigned[assigned >= 0]
- if len(hit) == 0: return None
- tot = len(hit)
- out = []
- for k, e in enumerate(ent):
-  pr = 100.0 * (hit == k).sum() / tot
-  risk = abs(e[2] - e[4])
-  rew = abs(e[3] - e[2])
-  rr = rew / risk if risk > 0 else 0
-  out.append((e[0], e[1], pr, e[2], e[3], e[4], rr))
- out.sort(key=lambda x: -x[2])
- return out
+ mx, mn, cl = paths.max(axis=1), paths.min(axis=1), paths[:, -1]
+ lv = []
+ for nm, val in (("C", c[0] if c else None), ("F", flip), ("P", p[0] if p else None)):
+  if val is None: continue
+  if val >= spot:
+   touch = float((mx >= val).mean() * 100)
+   brk = float((cl >= val).mean() * 100)
+  else:
+   touch = float((mn <= val).mean() * 100)
+   brk = float((cl <= val).mean() * 100)
+  lv.append((float(val), nm, touch, None if nm == "F" else brk))
+ lv.sort(key=lambda x: -x[0])
+ reg = None
+ if flip is not None:
+  above = float((cl >= flip).mean() * 100)
+  reg = (above, 100.0 - above)
+ return {"levels": lv, "reg": reg, "flip": flip}
 def calcular_gex(tk, ahora):
  p = descargar(tk)
  if p is None: return None
@@ -445,22 +395,20 @@ def calcular_gex(tk, ahora):
  if ap is not None and (ap <= 0 or abs(spot / ap - 1) > 0.5): ap = None
  base = ap if ap is not None else spot
  s1 = base * iv_s / np.sqrt(252.0) if (iv_s is not None and iv_s > 0) else None
- rng = rango(tk, hoy) if (fresco and not pre) else None
- st = strat(net, spot, rng)
  try:
   g = g_garch(tk, hoy, base)
  except Exception as e:
   log(f"GARCH error {tk}: {e}")
   g = None
- scen = None
+ struct = None
  try:
   sig = g["s1"] if g else (s1 / base if s1 else None)
-  scen = g_scen(base, spot, sig, c, p)
+  struct = g_struct(base, spot, sig, c, p, flip)
  except Exception as e:
-  log(f"Scen error {tk}: {e}")
+  log(f"Struct error {tk}: {e}")
  return {"t": tk, "dte": rd, "spot": spot, "iv": iv_s, "mx": mx, "mn": mn, "c": c, "p": p,
    "flip": flip, "net": net, "ret": ret, "fresco": fresco, "ts": ts, "ap": ap, "base": base, "s1": s1,
-   "st": st, "rng": rng, "g": g, "scen": scen}
+   "g": g, "struct": struct}
 def esc(s): return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 def mensaje(res, ahora_ny, sin=None, plan=False):
  sin = sin or []
@@ -507,29 +455,25 @@ def mensaje(res, ahora_ny, sin=None, plan=False):
   rows.sort(key=lambda x: (x[0], x[1]), reverse=True)
   w_ = max(len(x[2]) for x in rows) + 2
   b += "<code>" + esc("\n".join(f"{x[2]:<{w_}}{x[3]}" for x in rows)) + "</code>\n"
-  if r["st"] is not None:
-   side, entry, slp, tpp, lvl = r["st"]
-   sl = entry * (1 - slp) if side == "LONG" else entry * (1 + slp)
-   tp_ = entry * (1 + tpp) if side == "LONG" else entry * (1 - tpp)
-   op = "&gt;" if side == "LONG" else "&lt;"
-   b += f"\n🎯 <b>{side}</b> · Spot {op} {lvl:.2f}\nSL {px(sl)} ({slp * 100:.1f}%) · TP {px(tp_)} ({tpp * 100:.1f}%) · RR 1:{tpp / slp:.0f}\n"
   if g:
    vl = f"VIX {g['vix']:.2f} ({g['rv']:.2f}x GARCH)" if g["vix"] else "VIX n/a"
    lo, hi = base * math.exp(-g["s1"]), base * math.exp(g["s1"])
    b += f"\nVolatility {g['sem']}\nToday {g['cc']:.2f}% ({g['ratio']:+.0f}% vs avg)\n{vl}\n±1σ {gl(lo)} – {gl(hi)}\n"
-   tp = lambda e, t: "%-12s%-6s%s" % (e, "~%.0f%%" % (t[0] * 100), "~%.0f%%" % (t[1] * 100))
-   tb = ["%-12s%-6s%s" % ("Touch prob.", "▲", "▼"), tp("0.5σ", G_T05), tp("1σ", G_T1), tp("2σ", G_T2)]
-   b += "\n<code>" + esc("\n".join(tb)) + "</code>\n"
+   if r.get("struct") and r["struct"]["levels"]:
+    sl_ = [f"  {'Level':>6}  {'Touch':>5}  {'Break':>5}"]
+    for val, nm, touch, brk in r["struct"]["levels"]:
+     emo = {"C": "🟩", "F": "🟦", "P": "🟥"}[nm]
+     bs = f"{brk:>4.0f}%" if brk is not None else f"{'—':>5}"
+     sl_.append(f"  {gl(val):>6}  {touch:>4.0f}%  {bs}  {emo} {nm}")
+    b += "\nStructure (Monte Carlo, 10k paths)\n<code>" + esc("\n".join(sl_)) + "</code>\n"
+    if r["struct"]["reg"]:
+     a_, b_ = r["struct"]["reg"]
+     rg = [f"  Close > {gl(r['struct']['flip'])}   {a_:.0f}%", f"  Close < {gl(r['struct']['flip'])}   {b_:.0f}%"]
+     b += "\nFlip regime\n<code>" + esc("\n".join(rg)) + "</code>\n"
    wk = [f"3d {gl(base * math.exp(-g['s3']))} – {gl(base * math.exp(g['s3']))}", f"5d {gl(base * math.exp(-g['s5']))} – {gl(base * math.exp(g['s5']))}"]
    b += "\nWeek\n<code>" + esc("\n".join(wk)) + "</code>\n"
   else:
    b += "\nVolatility n/a (GARCH unavailable)\n"
-  if r.get("scen"):
-   sc = ["Scenarios (Monte Carlo, 10k paths)"]
-   for lado, tg, pr, entry_s, tp_s, sl_s, rr in r["scen"]:
-    sc.append(f"{'🟢' if lado == 'LONG' else '🔴'} {lado:<5} {pr:>3.0f}%  R:R 1:{rr:.1f}")
-    sc.append(f"Price {gl(entry_s)} → TP {gl(tp_s)}  SL {gl(sl_s)}")
-   b += "\n<code>" + esc("\n".join(sc)) + "</code>\n"
   if not r["fresco"] and not plan:
    b += f"\n⚠️ Stale data (delay {txt(r['ret']) if r['ret'] is not None else '?'})\n"
   L.append(b)
